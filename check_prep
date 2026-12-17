@@ -1,0 +1,1934 @@
+#!/usr/bin/env node
+/* check_prep.js: runs a prep markdown file through the console importers and reports what arrives.
+   Usage: node check_prep.js my_prep.md            (both consoles)
+          node check_prep.js my_prep.md dg|coc     (one console)
+   Built 2026-12-14. Handler code: Handler_Console_source.html (project copy, 2026-11-23).
+   Keeper code: Keeper_Console.html from the Foundry keeper-console-bridge module folder (older than the project source).
+   Rebuild this file whenever a console's importer.js, wiki.js or data.js changes. */
+'use strict';
+const fs = require('fs'); global.window = global;
+const SRC = {};
+SRC.h = {};
+SRC.h.data = function (module, exports) {
+/* Handler Console: static game data (editable libraries seed from here). */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory();
+  else root.Data = factory();
+})(typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+
+  const STATS = ['STR', 'CON', 'DEX', 'INT', 'POW', 'CHA'];
+
+  // Base ratings from the Rules Reference skill list.
+  const SKILLS = {
+    Alertness: 20, Anthropology: 0, Archaeology: 0, Art: 0, Artillery: 0, Athletics: 30, Bureaucracy: 10,
+    'Computer Science': 0, Craft: 0, Criminology: 10, Demolitions: 0, Disguise: 10, Dodge: 30, Drive: 20,
+    Firearms: 20, 'First Aid': 10, 'Foreign Language': 0, Forensics: 0, 'Heavy Machinery': 10, 'Heavy Weapons': 0,
+    History: 10, HUMINT: 10, Law: 0, 'Medicine': 0, 'Melee Weapons': 30, 'Military Science': 0, Navigate: 10,
+    Occult: 10, Persuade: 20, Pharmacy: 0, Pilot: 0, Psychotherapy: 10, Ride: 10, Science: 0, Search: 20,
+    SIGINT: 0, Stealth: 10, Surgery: 0, Survival: 10, Swim: 20, 'Unarmed Combat': 40, Unnatural: 0,
+  };
+
+  // Combat modifier chips. group = mutually exclusive set (the worst applies only if you pick it).
+  // Values from the Handbook combat modifiers table (p. 53 in the file Eric uploaded).
+  const COMBAT_CHIPS = [
+    { id: 'pointBlank', group: 'range', label: 'Point-blank (3 m or less)', pct: 20, kind: 'ranged' },
+    { id: 'pastBase', group: 'range', label: 'Past base range (up to 2x)', pct: -20, kind: 'ranged' },
+    { id: 'farRange', group: 'range', label: 'Beyond 2x base range (up to 5x)', pct: -40, kind: 'ranged' },
+
+    { id: 'terribleVis', group: 'vis', label: 'Terrible visibility (smoke, darkness)', pct: -20 },
+    { id: 'noVis', group: 'vis', label: 'Little to no visibility', pct: -40 },
+
+    { id: 'halfCover', group: 'size', label: 'Target half covered or smaller than a human', pct: -20 },
+    { id: 'mostCover', group: 'size', label: 'Target mostly covered or very small', pct: -40 },
+
+    { id: 'still', group: 'motion', label: 'Target standing totally still', pct: 20 },
+    { id: 'proneRun', group: 'motion', label: 'Target prone or running', pct: -20, kind: 'ranged' },
+    { id: 'vehicleMove', group: 'motion', label: 'Target moving like a speeding car', pct: -40 },
+    { id: 'pinned', group: 'motion', label: 'Melee: target pinned or totally still', pct: 20, kind: 'melee' },
+    { id: 'meleeRun', group: 'motion', label: 'Melee: target in a vehicle or running', pct: -20, kind: 'melee' },
+
+    { id: 'attackerHurt', group: 'self', label: 'Attacker pepper sprayed, shocked or exhausted', pct: -20 },
+    { id: 'attackerGassed', group: 'self', label: 'Attacker in tear gas or staggered by stun grenade', pct: -40 },
+
+    { id: 'laser', group: 'laser', label: 'Laser sight', pct: 20, kind: 'ranged' },
+    { id: 'explosive', group: 'explosive', label: 'Explosive weapon (Kill Radius from explosion)', pct: 20 },
+    { id: 'called', group: 'called', label: 'Called shot (ignores cover and armor)', pct: -20 },
+    { id: 'surpriseActive', group: 'surprise', label: 'Surprise: target active but not aware (+20, automatic critical)', pct: 20 },
+  ];
+
+  // Tip-to-offer items. Never part of the baseline.
+  const COMBAT_TIPS = [
+    { id: 'aim', label: 'Aim for a full turn', pct: 20, cost: 'Costs their action this turn. Lost if the Agent takes damage before shooting.' },
+  ];
+
+  // range = base range in metres. Checked against the Agent's Handbook firearms and heavy weapons tables (pp. 97-98) on 2026-11-19. The IED is placed, not thrown, so it has no base range. The app lets you override range per attack.
+  const WEAPONS = [
+    { name: 'Light pistol', range: 10, skill: 'Firearms', dmg: '1D8', ranged: true, mag: 7, note: 'Revolver capacity: 6.' },
+    { name: 'Medium pistol', range: 15, skill: 'Firearms', dmg: '1D10', ranged: true, mag: 15, note: 'Revolver capacity: 6.' },
+    { name: 'Heavy pistol', range: 20, skill: 'Firearms', dmg: '1D12', ranged: true, mag: 10, note: 'Revolver capacity: 6.' },
+    { name: 'Heavy rifle', range: 150, skill: 'Firearms', dmg: '1D12+2', ranged: true, mag: 10 },
+    { name: 'Shotgun (shot or slug)', range: 75, skill: 'Firearms', dmg: '2D8', ranged: true, mag: 5, shotgun: true, note: 'Half damage beyond base range (slug: 2D6).' },
+    { name: 'Submachine gun (selective fire)', range: 50, skill: 'Firearms', dmg: '1D10', ranged: true, mag: 30, selective: true },
+    { name: 'Light rifle or carbine (selective fire)', range: 100, skill: 'Firearms', dmg: '1D12', ranged: true, mag: 30, selective: true },
+    { name: 'Very heavy rifle', range: 250, skill: 'Firearms', lethality: 20, ranged: true, mag: 10 },
+    { name: 'Light machine gun', range: 200, skill: 'Heavy Weapons', lethality: 10, killRadius: 3, ranged: true, mag: 100, selective: true, note: 'Without bipod/tripod/mount, base range is halved.' },
+    { name: 'Hand grenade', range: 20, skill: 'Athletics', lethality: 15, killRadius: 10, ranged: true, explosive: true, mag: 1, note: 'Needs special training (Athletics).' },
+    { name: 'Improvised explosive device', skill: 'Demolitions', lethality: 15, killRadius: 10, ranged: true, explosive: true, mag: 1 },
+    { name: 'Grenade launcher', range: 150, skill: 'Heavy Weapons', lethality: 15, killRadius: 10, ranged: true, explosive: true, mag: 1 },
+    { name: 'Rocket-propelled grenade', range: 200, skill: 'Heavy Weapons', lethality: 30, killRadius: 10, ranged: true, explosive: true, mag: 1 },
+    { name: 'Bare hands and feet', skill: 'Unarmed Combat', dmg: '1D4-1', ranged: false },
+    { name: 'Brass knuckles / steel-toe boot', skill: 'Unarmed Combat', dmg: '1D4', ranged: false },
+    { name: 'Ordinary knife or hatchet', skill: 'Melee Weapons', dmg: '1D4', ranged: false },
+    { name: 'Combat knife or nightstick', skill: 'Melee Weapons', dmg: '1D6', ranged: false },
+    { name: 'Tomahawk, machete or bat', skill: 'Melee Weapons', dmg: '1D8', ranged: false },
+  ];
+
+  const ARMOR = [
+    { name: 'None', rating: 0 },
+    { name: 'Kevlar vest (concealable)', rating: 3 },
+    { name: 'Reinforced Kevlar vest (uniformed police)', rating: 4 },
+    { name: 'Tactical body armor / thick door / makeshift vehicle cover', rating: 5 },
+    { name: 'Bomb suit / thick wall / light vehicle armor', rating: 10 },
+    { name: 'Reinforced wall, big rock, sandbags, medium vehicle armor', rating: 15 },
+    { name: 'Heavy vehicle armor or light tank', rating: 20 },
+  ];
+
+  // Sample SAN losses (Rules Reference). cat: violence-suffer, violence-inflict, helpless, unnatural.
+  const SAN_TABLE = [
+    ['Ambushed by gunfire', '0/1', 'violence'],
+    ['Find a corpse or a mangled carcass', '0/1', 'violence'],
+    ['Find mutilated corpse of infant/loved one', '0/1D4', 'violence'],
+    ['Stabbed, strangled or shot', '0/1D4', 'violence'],
+    ['Suffer a permanent injury', '0/1D6', 'violence'],
+    ['Set on fire', '0/1D6', 'violence'],
+    ['Reduced to 2 HP or fewer', '0/1D6', 'violence'],
+    ['Tortured', '0/1D8', 'violence'],
+    ['Incapacitate or cripple an innocent', '0/1D4', 'violence'],
+    ['Shove teammates’ bodies into an incinerator to thwart an investigation', '0/1D4', 'violence'],
+    ['Kill in defense of oneself or another', '0/1D4', 'violence'],
+    ['Kill a murderous enemy in cold blood', '0/1D6', 'violence'],
+    ['Torture a victim', '0/1D8', 'violence'],
+    ['Accidentally kill an innocent', '0/1D8', 'violence'],
+    ['Kill innocent in cold blood, any reason', '1/1D10', 'violence'],
+    ['A Bond goes indefinitely insane or suffers a permanent injury', '1/1D4', 'violence'],
+    ['See or hear a friend gruesomely killed', '0/1D6', 'violence'],
+    ['Learn a Bond has been killed', '1/1D6', 'violence'],
+    ['See or hear a Bond gruesomely killed', '1/1D8', 'violence'],
+    ['Being fired from one’s job', '0/1', 'helpless'],
+    ['Nearly get a Bond hurt or killed', '0/1', 'helpless'],
+    ['Suffering unexpected bankruptcy', '0/1', 'helpless'],
+    ['A Bond’s score is reduced to 0', '0/1D4', 'helpless'],
+    ['Sentenced to a prison term', '0/1D4', 'helpless'],
+    ['Waking paralyzed or blind', '0/1D4', 'helpless'],
+    ['Find a friend’s remains', '0/1D4', 'helpless'],
+    ['Flung into a pit of corpses', '0/1D4', 'helpless'],
+    ['Attempting Psychotherapy of a character who lost SAN to the Unnatural', '0/1', 'unnatural'],
+    ['Witnessing benign supernatural effect', '0/1', 'unnatural'],
+    ['Witnessing a violent supernatural effect', '0/1D6', 'unnatural'],
+    ['Seeing a corpse walk', '0/1D6', 'unnatural'],
+    ['Experience overtly supernatural effect', '0/1D6', 'unnatural'],
+    ['Suffering a violent supernatural assault', '1/1D8', 'unnatural'],
+  ];
+
+  const FUMBLES = [
+    ['Physical strain', 'Lose 1D6 HP or 1D4 STR/CON/DEX temporarily.', 'hp'],
+    ['Emotional burnout', 'Lose 1D6 WP or 1D4 INT/POW/CHA temporarily.', 'wp'],
+    ['Alienation', 'All CHA or Persuade tests with an important NPC auto-fail.', ''],
+    ['Exhaustion', 'Become Exhausted.', ''],
+    ['Distraction', '-20% to the next test.', ''],
+    ['Confusion', 'Gain false information.', ''],
+    ['Combat: misfire', 'Gun misfires and needs 1D4 turns to clear.', ''],
+    ['Combat: drop', 'Weapon drops and needs 1 turn to pick up.', ''],
+    ['Combat: friendly fire', 'Accidentally hit friend, bystander, or self. Fall prone.', ''],
+  ];
+
+  const DISORDERS = ['Addiction', 'Anxiety disorder', 'Conversion disorder', 'Depression', 'Depersonalization',
+    'Dissociative identity disorder', 'Enclosure-related phobia', 'Explosive disorder', 'Fugues', 'Ligyrophobia',
+    'Megalomania', 'Obsession', 'OCD', 'Paranoia', 'PTSD', 'Sleep disorder', 'Totemic compulsion', 'Amnesia'];
+
+  return { STATS, SKILLS, COMBAT_CHIPS, COMBAT_TIPS, WEAPONS, ARMOR, SAN_TABLE, FUMBLES, DISORDERS };
+});
+
+
+};
+SRC.h.importer = function (module, exports) {
+/* Handler Console: prep importer (markdown, or HTML with appendices). Pure functions, no DOM. */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory();
+  else root.Importer = factory();
+})(typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+  const ARROW = /\s*(?:→|->|—>|=>)\s*/;
+  const SPEC = '\\d+(?:D\\d+)?(?:[+-]\\d+)?';
+  const SAN_RE = new RegExp('SAN(?:ity)?(?:\\s*loss)?\\s*[:\\-]?\\s*(' + SPEC + '\\s*\\/\\s*' + SPEC + ')', 'i');
+  const CORE_RE = /\[\s*core\s*\]|★|\(\s*core\s*\)/i;
+  const TAGRE = /\[\s*(SOURCE|SRC|ADAPTATION|ADAPT|MY INVENTION|MINE)\s*[,—–-]?\s*([^\]]*)\]\s*/gi;
+  const HR = /^\s*(?:---+|\*\*\*+|___+)\s*$/;
+  const HOOK = /^\s*\u{1F3AD}\s*\**\s*PC HOOK\s*(?:[—–-]\s*([^:*]*?))?\s*:\s*\**\s*(.*)$/u;
+  const SCENE_H = /^(?:scene\s*\d+[a-z]?\b|act\s*\d+|chapter\s*\d+)/i;
+  const GROUP_H = /^(part|act|chapter|book)\s+([ivx\d]+)\b/i;
+  const SECTION = /^(handouts?|npcs?|cast|entities|unnatural|monsters|creatures|clocks?|normal life|home life|life|everyday life)$/i;
+
+  const stripTags = (s, tally) => String(s).replace(TAGRE, (m, k, c) => { k = ({ SRC: 'SOURCE', ADAPT: 'ADAPTATION', MINE: 'MY INVENTION' })[k.toUpperCase()] || k; if (tally) tally[k.toUpperCase()] = (tally[k.toUpperCase()] || 0) + 1; c = c.trim().replace(/^[\u2014\u2013-]\s*/, ''); return !c || /^adapted$/i.test(c) ? '' : '(' + c + ') '; });
+  const ital = (s) => s.replace(/(^|\s)\*(?=\S)([^*]+?)(?<=\S)\*(?=\s|[.,;:!?)]|$)/g, '$1$2');
+  const clean = (s) => ital(String(s).replace(/\*\*/g, '')).replace(/\s+/g, ' ').trim();
+  const titleCase = (t) => t.toLowerCase().replace(/(^|[\s(\/-])([a-z])/g, (m, a, b) => a + b.toUpperCase()).replace(/\b(Of|The|And|To|In)\b(?!$)/g, (w, x, i) => i ? x.toLowerCase() : x);
+  const normSpec = (s) => String(s).replace(/\s+/g, '').replace(/d/g, 'D');
+  const first = (re, s) => { const m = re.exec(s); return m ? m[1] : null; };
+
+  // Common words in prep notes mapped to Delta Green skills.
+  const ALIAS = {
+    occultism: 'Occult', psychology: 'HUMINT', 'read people': 'HUMINT', spot: 'Alertness', 'spot hidden': 'Search', listen: 'Alertness', notice: 'Alertness',
+    'library use': 'History', research: 'History', charm: 'Persuade', 'fast talk': 'Persuade', intimidate: 'Persuade', 'fighting': 'Melee Weapons', brawl: 'Unarmed Combat',
+    'first aid': 'First Aid', computer: 'Computer Science', 'computer use': 'Computer Science', 'locksmith': 'Craft', 'sleight of hand': 'Stealth', 'sneak': 'Stealth', 'track': 'Survival',
+  };
+  const STATNAMES = ['STR', 'CON', 'DEX', 'INT', 'POW', 'CHA'];
+
+  function makeFinder(skills) {
+    const list = (skills || []).slice().sort((a, b) => b.length - a.length);
+    const wordAt = (low, k, i) => i >= 0 && !/[a-z]/.test(low[i - 1] || ' ') && !/[a-z]/.test(low[i + k.length] || ' ');
+    return function (s) {
+      const low = String(s).toLowerCase(); let best = null;
+      const consider = (k, val) => { const kl = k.toLowerCase(); let i = low.indexOf(kl); while (i >= 0 && !wordAt(low, kl, i)) i = low.indexOf(kl, i + 1); if (i >= 0 && (!best || i < best.i || (i === best.i && kl.length > best.len))) best = { i, len: kl.length, val }; };
+      list.forEach((k) => consider(k, k)); Object.keys(ALIAS).forEach((a) => consider(a, ALIAS[a]));
+      return best ? best.val : '';
+    };
+  }
+  function sanFrom(line) {
+    const m = SAN_RE.exec(line); if (m) return normSpec(m[1]);
+    if (!/\bSAN\b/i.test(line)) return '';
+    const f = /fail(?:ure|s)?\s*(?:costs?|=|:|is|→)?\s*(\d+D\d+(?:[+-]\d+)?|\d+)\b/i.exec(line); if (!f) return '';
+    const sc = /(?:even\s+(?:a\s+)?success\s+costs?\s+(?:a\s+minimum\s+of\s+)?|success\s*(?:=|:|costs?)\s*)(\d+D\d+(?:[+-]\d+)?|\d+)/i.exec(line);
+    return (sc ? sc[1] : '0') + '/' + f[1];
+  }
+  function sanSentence(line) { const i = line.search(/\bSAN\b/i); const a = Math.max(line.lastIndexOf('. ', i) + 2, 0); let b = line.indexOf('. ', i); if (b < 0) b = line.length; return line.slice(a, b + 1).replace(/\.\.$/, '.').slice(0, 220).trim(); }
+  const stripCore = (s) => s.replace(CORE_RE, '').replace(/\s{2,}/g, ' ').trim();
+
+  // Which kind of SAN loss is this? Used to track adaptation. The Handler can change it on the Sanity tab.
+  function inferCat(text) {
+    const t = String(text).toLowerCase();
+    if (/\bbond\b.*\b(0|zero|reduced|killed|dies|dead)|helpless|paraly|imprison|prison|trapped|fired from|bankrupt|restrain|tied up|buried/.test(t)) return 'helpless';
+    if (/supernatural|unnatural|creature|ritual|ghoul|entity|ghost|monster|hybrid|corpse walk|walking corpse|tome|sorcer|spell|apparition|vision/.test(t)) return 'unnatural';
+    if (/shot|gunfire|kill|murder|corpse|body|bodies|torture|stab|blood|mutilat|massacre|beaten|wound|violence|dying|dead|gore/.test(t)) return 'violence';
+    return 'unnatural';
+  }
+
+  // Pull Delta Green stat-block numbers out of free text.
+  function statBlock(body, find) {
+    const o = { stats: {}, hp: null, wp: null, san: null, bp: null, armor: 0, skills: {}, dmg: '', lethality: null, skill: null, attacks: '', powers: '' };
+    STATNAMES.forEach((k) => { const v = first(new RegExp('\\b' + k + '\\s*[:=]?\\s*(\\d+)', 'i'), body); if (v != null) o.stats[k] = +v; });
+    const hp = first(/\bHP\s*[:=]?\s*(\d+)/i, body); if (hp != null) o.hp = +hp;
+    const wp = first(/\bWP\s*[:=]?\s*(\d+)/i, body); if (wp != null) o.wp = +wp;
+    const sn = first(/\bSAN\s*[:=]?\s*(\d+)(?!\s*\/|\s*D)/i, body); if (sn != null) o.san = +sn;
+    const bp = first(/\b(?:BP|Breaking Point)\s*[:=]?\s*(\d+)/i, body); if (bp != null) o.bp = +bp;
+    const ar = first(/Armou?r\s*[:=]?\s*(\d+)/i, body); if (ar != null) o.armor = +ar;
+    const im = first(/immune to the first (\d+) points? of damage/i, body); if (im != null) o.armor = +im;
+    const le = first(/Lethality\s*[:=]?\s*(\d+)\s*%?/i, body); if (le != null) o.lethality = +le;
+    const dm = first(/\bdamage\s*[:=]?\s*(\d*D\d+(?:[+-]\d+)?)/i, body); if (dm) o.dmg = dm.toUpperCase();
+    const sk = /\b([A-Z][A-Za-z ]{2,22}?)\s+(\d{1,2})\s*%/g; let m;
+    while ((m = sk.exec(body))) { const name = find(m[1]) || m[1].trim(); if (m[2] <= 99) o.skills[name] = +m[2]; }
+    const atkLine = /Attacks?\s*[:=]\s*(.+)/i.exec(body); if (atkLine) o.attacks = atkLine[1].trim();
+    const pw = /(?:Powers?|Spells?)\s*[:=]\s*(.+)/i.exec(body); if (pw) o.powers = pw[1].trim();
+    const atk = /(\d{1,2})\s*%[^.\n]*?(\d*D\d+(?:[+-]\d+)?)/i.exec(o.attacks || body);
+    if (atk) { o.skill = +atk[1]; if (!o.dmg) o.dmg = atk[2].toUpperCase(); }
+    if (o.skill == null) { const best = ['Firearms', 'Melee Weapons', 'Unarmed Combat', 'Heavy Weapons'].map((k) => o.skills[k]).filter((x) => x != null); if (best.length) o.skill = Math.max.apply(null, best); }
+    return o;
+  }
+  function castFrom(name, body, find, desc) {
+    const b = statBlock(body, find);
+    const notes = ((desc ? desc + '\n' : '') + body).split('\n').map((l) => clean(stripTags(l))).filter(Boolean).join('\n');
+    return { name, stats: b.stats, hp: b.hp, wp: b.wp, san: b.san, armor: b.armor, skill: b.skill, dmg: b.dmg, lethality: b.lethality, skills: b.skills, attacks: b.attacks, powers: b.powers, hasStats: b.hp != null, notes };
+  }
+
+  const modOf = (s) => { const m = /([+\-−])\s*(\d+)\s*%/.exec(s || ''); return m ? (m[1] === '+' ? 1 : -1) * +m[2] : 0; };
+  const pcOf = (s) => { const m = /\(([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\)/.exec(s || ''); return m && !/^(Both|All|Any|Opposed|Normal|Regular|Hard|Extreme)/.test(m[1]) ? m[1] : ''; };
+  const typeOf = (w) => { w = w.toLowerCase(); if (w === 'handout') return 'handout'; if (w === 'npc') return 'npc'; if (w === 'clock') return 'clock'; return 'entity'; };
+  function sectionKind(t) { t = t.toLowerCase(); if (/handout/.test(t)) return 'handout'; if (/npc|cast/.test(t)) return 'npc'; if (/entit|unnatural|monster|creature/.test(t)) return 'entity'; if (/clock/.test(t)) return 'clock'; return 'life'; }
+  const PROFILE = /^\*\*([^*\n]{2,60})\*\*\s*[—–-]\s*\*([^*]+)\*\s*$/;
+  const FLOW_H = /scene flow|aftermath|the trail|scenes?\b|chapter|acts?\b/i;
+  const LABEL = /^\*\*([A-Z][A-Z0-9 '’&:\/-]{2,60})(?:\s*\(([^)]*)\))?\*\*(?:\s*\(([^)]*)\))?\s*$/;
+  const STATSTART = /^\*\*([A-Z][A-Z0-9 .'’-]{2,50})\*\*[,.]?\s*(.*)$/;
+  function parsePrep(text, opts) {
+    opts = opts || {};
+    const find = makeFinder(opts.skills);
+    const out = { title: '', scenes: [], clues: [], handouts: [], npcs: [], entities: [], clocks: [], life: [], sanSources: [], sanGains: [], warnings: [], stats: { hooks: 0, tags: {}, npcNoStats: 0, refs: 0 } };
+    const lines = String(text || '').replace(/\r/g, '').split('\n');
+    // scene heading level: the most common level among "Scene N" headings (fallback: 2)
+    const lv = {}; let inFence0 = false;
+    lines.forEach((l) => { if (/^\s*```/.test(l)) inFence0 = !inFence0; if (inFence0) return; const h = /^(#{1,6})\s+(.*?)\s*#*\s*$/.exec(l); if (h && SCENE_H.test(clean(h[2]))) lv[h[1].length] = (lv[h[1].length] || 0) + 1; });
+    const sceneLevel = +(Object.keys(lv).sort((a, b) => lv[b] - lv[a])[0] || 2);
+    const flowDoc = !Object.keys(lv).length && lines.some((l) => /^##\s+/.test(l) && FLOW_H.test(l) && /flow|aftermath|trail/i.test(l));
+    let glanceMode = false, tblMode = '', statScan = false, mode = 'pre', sect = null, cur = -1, block = null, lastClue = null, group = '', readAloud = false, fence = false;
+    function flush() {
+      if (!block) return; const b = block; block = null; const body = ((b.stat && b.desc ? b.desc + '\n' : '') + b.lines.join('\n')).trim(); const name = clean(stripTags(b.name));
+      if (b.type === 'handout') { const IMG = /^\s*>?\s*!\[[^\]]*\]\(([^)]+)\)\s*$/; const images = []; const keep = b.lines.filter((l) => { const m = IMG.exec(l); if (m) { images.push(m[1].split(/[\\/]/).pop()); return false; } return true; }); out.handouts.push({ title: name, text: keep.map((l) => l.replace(/^\s*>\s?/, '')).join('\n').trim(), kind: 'note', images: images.map((f) => ({ file: f })) }); }
+      else if (b.type === 'npc' || b.type === 'entity') {
+        const fp = {}; const body2 = body.split('\n').filter((l) => { const m = /^\s*(?:[-*+]\s*)?\**(Personality|Phrasing|Posture|Pause|Pfidget)\**\s*:\**\s*(.+)$/i.exec(l); if (m) { fp[/^phrasing$/i.test(m[1]) ? 'personality' : m[1].toLowerCase()] = m[2].trim(); return false; } return true; }).join('\n');
+        const c = castFrom(name, body2, find, b.desc); if (Object.keys(fp).length) c.fourPs = fp;
+        if (/NO STATS PRINTED/i.test(body)) { c.hasStats = false; c.hp = null; }
+        if (b.type === 'entity') { const s = SAN_RE.exec(body); c.sanSpec = s ? normSpec(s[1]) : ''; if (!c.sanSpec) { c.sanSpec = '1/1D6'; out.warnings.push('Entity \u201c' + name + '\u201d has no SAN loss; defaulted to 1/1D6. Check it.'); } out.entities.push(c); }
+        else { if (!c.hasStats) out.stats.npcNoStats++; out.npcs.push(c); }
+      } else if (b.type === 'clock') {
+        const m = /\((\d+)\)\s*$/.exec(name) || /(\d+)\s*(?:segments?|steps?|boxes)/i.exec(body); const nm = name.replace(/\s*\(\d+\)\s*$/, '');
+        out.clocks.push({ name: nm, segs: m ? Math.max(2, Math.min(12, +m[1])) : 6, note: body.replace(/(\d+)\s*(?:segments?|steps?|boxes)\.?/i, '').trim() });
+      }
+    }
+    function addScene(name, tag, extra) { out.scenes.push(Object.assign({ name, tag: tag || '', notes: [], state: 'todo' }, extra || {})); cur = out.scenes.length - 1; lastClue = null; readAloud = false; glanceMode = false; tblMode = ''; }
+    function pushClue(c) { out.clues.push(c); lastClue = c; }
+    function sceneLine(raw0) {
+      if (!raw0.trim() || HR.test(raw0)) return;
+      const sc = out.scenes[cur];
+      if (sc.ref) { sc.notes.push(stripTags(raw0, out.stats.tags).replace(/\*\*/g, '').replace(/\s+$/, '')); return; }
+      const raw = stripTags(raw0, out.stats.tags);
+      /* AT A GLANCE box, roll tables and Where-to-go-next tables */
+      if (/^\s*>/.test(raw)) {
+        const q = raw.replace(/^\s*>\s?/, '').trim();
+        if (/▶|AT A GLANCE/i.test(q.slice(0, 20))) { glanceMode = true; sc.glance = sc.glance || []; return; }
+        if (/^\u{1F4D6}/u.test(q)) { sc.notes.push('🔊 ' + clean(q.replace(/^\u{1F4D6}\uFE0F?\s*/u, ''))); return; }
+        if (glanceMode) { const g = clean(q.replace(/^[-*+]\s*/, '')); if (g) sc.glance.push(g); return; }
+      } else if (glanceMode) glanceMode = false;
+      if (/^\s*\|/.test(raw)) {
+        const cells = raw.trim().replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map((c) => c.replace(/\\\|/g, '|').trim());
+        if (cells.every((c) => /^:?-{2,}:?$/.test(c))) return;
+        const hj = cells.join(' ');
+        if (/🎲/u.test(hj)) { tblMode = 'roll'; return; }
+        if (/Go to/i.test(hj) && /When/i.test(hj)) { tblMode = 'next'; return; }
+        if (tblMode === 'roll') {
+          const rc = cells[0] || '', res = cells.slice(1).join(' | ');
+          pushClue({ text: clean(rc) + (res ? ': ' + clean(res) : ''), skill: find(rc), pc: '', core: false, san: sanFrom(res), mod: modOf(rc), scene: cur, alt: '', roll: clean(rc) }); return;
+        }
+        if (tblMode === 'next') { (sc.next = sc.next || []).push({ when: clean(cells[0] || ''), to: clean(cells.slice(1).join(' | ')) }); return; }
+      } else tblMode = '';
+      if (sc.tag === 'HOOKS') { const hb = /^\s*[-*+]\s+\*\*([^*:]+):?\*\*:?\s*(.+)$/.exec(raw); if (hb) { out.stats.hooks++; sc.notes.push('🎭 ' + clean(hb[1]) + ': ' + clean(hb[2])); return; } }
+      const hk = HOOK.exec(raw.replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '').trim());
+      if (hk) { const pc = clean((hk[1] || '').replace(/\(.*$/, '')); const tx = clean(hk[2]); out.stats.hooks++; sc.notes.push('🎭 ' + (pc || 'Agent') + ': ' + tx); return; }
+      /* 🔍 clue lines and 🧠 Sanity lines */
+      const clueL = /^\u{1F50D}️?\s*(.*)$/u.exec(raw.trim());
+      if (clueL) { const ct = CORE_RE.test(clueL[1]); pushClue({ text: clean(stripCore(clueL[1])), skill: '', pc: '', core: ct, san: '', mod: 0, scene: cur, alt: '', roll: '' }); return; }
+      const sanL = /^\u{1F9E0}️?\s*(.*)$/u.exec(raw.trim());
+      if (sanL) {
+        const body = sanL[1]; const gm = /\*\*\+\s*(\d+(?:D\d+)?(?:[+-]\d+)?)\*\*\s*(?:SAN\b)?/i.exec(body);
+        if (gm) { out.sanGains.push({ inc: true, scene: sc.name, what: clean(body.replace(gm[0], ' ')) || 'Reward', effect: '+' + gm[1] + ' SAN', tag: '' }); return; }
+        const sm = /(\d+(?:D\d+)?(?:[+-]\d+)?)\s*\/\s*(\d+(?:D\d+)?(?:[+-]\d+)?)/.exec(body);
+        if (sm) {
+          const spec = sm[1] + '/' + sm[2]; const what = clean(body.replace(sm[0], '').replace(/^[\s*:—–-]+/, '')) || 'Sanity check';
+          pushClue({ text: 'SAN ' + spec + ': ' + what, skill: '', pc: '', core: false, san: spec, mod: 0, scene: cur, alt: '', roll: '' });
+          out.sanSources.push({ inc: true, n: String(out.sanSources.length + 1), scene: sc.name, what, who: '', spec, noRoll: false, notes: '', tag: '', entity: '' }); return;
+        }
+      }
+      const indent = /^\s+/.test(raw); const isB = /^\s*(?:[-*+]|\d+[.)])\s+/.test(raw); let line = raw.replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '').trim();
+      if (/^\*{0,2}read[- ]aloud/i.test(line)) { readAloud = true; sc.notes.push(clean(line)); return; }
+      const wholeItalic = /^\*(?!\*)[^]*\*$/.test(line) && !/^\*\*/.test(line);
+      if (readAloud && wholeItalic) { sc.notes.push('🔊 ' + clean(line)); return; }
+      if (!wholeItalic) readAloud = false;
+      const alt = /^(?:\*\*)?(?:if (?:they )?(?:fail(?:ed)?|miss(?:ed)?)|fail(?:s|ure)?|miss)(?:\*\*)?\s*[:\-–]\s*(.+)$/i.exec(line);
+      if (alt && lastClue) { lastClue.alt = clean(alt[1]); return; }
+      const core = CORE_RE.test(line); line = stripCore(line);
+      const sanSpec = sanFrom(line);
+      const mk = (o) => Object.assign({ text: '', skill: '', pc: '', core, san: sanSpec, mod: 0, scene: cur, alt: '', roll: '' }, o);
+      // trigger → roll → result
+      const t = /^\*\*(.+?)\*\*\s*(?:→|->|—>|=>)\s*(.+)$/.exec(line) || (isB ? /^(.{3,80}?)\s+(?:→|->|—>|=>)\s+(.+)$/.exec(line) : null);
+      if (t) {
+        const parts = t[2].split(ARROW).map((x) => x.trim()); const rollPart = parts.length > 1 ? parts[0] : ''; const result = parts.length > 1 ? parts.slice(1).join(' → ') : parts[0];
+        const skill = find(rollPart || t[2]); const d = /\b(Hard|Extreme|Regular)\b/i.exec(rollPart);
+        pushClue(mk({ text: clean(t[1]) + (result ? ': ' + clean(result) : ''), skill, mod: modOf(rollPart), pc: pcOf(rollPart), roll: clean(rollPart) })); return;
+      }
+      // bullet led by a bold skill check:  - **Spot Hidden (Reg):** what they learn
+      const bl = isB ? /^\*\*([^*]{2,80}?)\*\*\s*[:\-–—]?\s*(.*)$/.exec(line) : null;
+      if (bl) {
+        const lead = bl[1].replace(/\s*:\s*$/, '').trim(); const sk = find(lead);
+        if (sk && !/^\[/.test(lead)) {
+          const body = bl[2];
+          let tx = clean(body), alt2 = ''; const fm = /^(.*?)\s*\bFail(?:ure|s)?\s*[\u2014\u2013:-]\s*(.+)$/i.exec(tx); if (fm && fm[1]) { tx = fm[1].trim(); alt2 = fm[2].trim(); }
+          if (!tx) tx = clean(lead); else if (/^[a-z]/.test(tx)) tx = clean(lead.replace(/\s*\([^)]*\)/g, '')) + ': ' + tx;
+          pushClue(mk({ text: tx, alt: alt2, skill: sk, mod: modOf(lead), pc: pcOf(lead), roll: clean(lead) })); return;
+        }
+      }
+      // Skill (PC or difficulty): reveal
+      const g = /^\*{0,2}([A-Za-z][A-Za-z .\/'-]{1,32}?)\*{0,2}\s*\(([^)]*)\)\s*[:\-–]\s*(.+)$/.exec(line);
+      if (g && find(g[1])) { pushClue(mk({ text: clean(g[3]), skill: find(g[1]), mod: modOf(g[2]), pc: pcOf('(' + g[2] + ')') })); return; }
+      const g2 = /^\*{0,2}([A-Za-z][A-Za-z .\/'-]{1,30}?)\*{0,2}\s*[:\-–]\s*(.+)$/.exec(line);
+      if (isB && g2 && find(g2[1]) && find(g2[1]).toLowerCase() === g2[1].trim().toLowerCase()) { pushClue(mk({ text: clean(g2[2]), skill: find(g2[1]) })); return; }
+      if (sanSpec) pushClue(mk({ text: isB && line.length < 160 ? clean(line) : (/^\W*SAN\b/i.test(sanSentence(line)) ? '' : 'SAN: ') + clean(sanSentence(line).replace(/^\*+|\*+$/g, '').replace(/\*\(.*$/, '')), core: false }));
+      sc.notes.push((isB ? (indent ? '  - ' : '- ') : '') + clean(line));
+    }
+    lines.forEach((raw) => {
+      if (/^\s*```/.test(raw)) { fence = !fence; if (cur >= 0 && out.scenes[cur].ref) out.scenes[cur].notes.push(raw.trim().replace(/```\w*/, '') ? raw : ''); return; }
+      if (fence) { if (cur >= 0) out.scenes[cur].notes.push(raw); return; }
+      const h = /^(#{1,6})\s+(.*?)\s*#*\s*$/.exec(raw);
+      if (h) {
+        const level = h[1].length; const title = stripTags(h[2], out.stats.tags); flush(); lastClue = null;
+        if (level === 1 && !out.title) { out.title = clean(title); mode = 'pre'; return; }
+        const typed = /^(handout|npc|entity|monster|creature|tome|clock)s?\s*[:\-–]\s*(.+)$/i.exec(title);
+        if (typed) { block = { type: typeOf(typed[1]), name: typed[2], lines: [] }; return; }
+        if (SECTION.test(title.trim())) { sect = sectionKind(title.trim()); mode = sect === 'life' ? 'life' : 'section'; return; }
+        if (mode === 'section' && level >= 3) { block = { type: sect, name: title, lines: [] }; return; }
+        const plain = clean(title);
+        if (/^appendix\b/i.test(plain)) { mode = 'skip'; return; }
+        if (flowDoc && level === 2) {
+          if (/flow|aftermath|trail/i.test(plain)) { group = plain.replace(/^scene flow:\s*/i, '').toUpperCase().slice(0, 28); mode = 'flow'; cur = -1; return; }
+          addScene(plain, 'REF', { ref: true }); out.stats.refs++; mode = 'ref'; statScan = /stat blocks?|stats\b/i.test(plain); return;
+        }
+        if (level <= sceneLevel && !(level < sceneLevel && GROUP_H.test(plain))) {
+          if (level < sceneLevel && level > 1 || (level <= sceneLevel && sceneLevel > 2 && !SCENE_H.test(plain) && level < sceneLevel)) { addScene(plain, 'REF', { ref: true }); out.stats.refs++; mode = 'ref'; return; }
+          let name = plain; let state = 'todo';
+          if (/\(already run\)|already resolved/i.test(name)) state = 'done';
+          if (/you are here|start here/i.test(name)) state = 'now';
+          name = name.replace(/\s*(?:[—–-]\s*)?\(?(?:YOU ARE HERE|◄?\s*START HERE)\)?\s*/i, ' ').replace(/\s*\((?:already run|already resolved[^)]*)\)\s*/i, ' ').replace(/^scene\s*[:\-–]\s*/i, '').replace(/\s*\([^)]*\)\s*$/, (m) => /^\s*\((new|updated|revised|added)\b/i.test(m) ? '' : m).trim();
+          const tag = /\[([A-Z0-9 _-]{2,30})\]/.exec(name); name = name.replace(/\s*\[[A-Z0-9 _-]{2,30}\]/, '').trim();
+          addScene(name, tag ? tag[1] : group, { state }); mode = 'scene'; return;
+        }
+        if (level < sceneLevel && GROUP_H.test(plain)) { const gm = GROUP_H.exec(plain); group = (gm[1] + ' ' + gm[2]).toUpperCase(); mode = 'group'; return; }
+        if (/compendium|profiles|dramatis|guest list|cast of/i.test(plain)) { mode = 'cast'; return; }
+        if (cur >= 0 && (mode === 'scene' || mode === 'cast' || mode === 'ref')) { out.scenes[cur].notes.push(out.scenes[cur].ref ? '## ' + plain : clean(title) + ':'); if (mode === 'cast') mode = 'scene'; } return;
+      }
+      if (mode === 'skip') return;
+      if (mode === 'pre') { if (!raw.trim() || HR.test(raw)) return; if (cur < 0) { addScene('Preface', 'REF', { ref: true }); out.stats.refs++; } mode = 'ref'; }
+      if (mode === 'flow') {
+        const lb = LABEL.exec(raw.trim());
+        if (lb) { const nm = titleCase(lb[1].trim()); addScene(nm, /^pc hooks/i.test(nm) ? 'HOOKS' : group, { state: 'todo' }); const par = lb[2] || lb[3]; if (par) out.scenes[cur].notes.push('(' + clean(par) + ')'); return; }
+      }
+      if (mode === 'ref' && statScan) {
+        const st = STATSTART.exec(raw.trim());
+        if (st && /\b(STR|HP|DEX)\s*\d/.test(raw)) { flush(); block = { type: 'npc', name: titleCase(st[1].trim()), desc: st[2], lines: [], stat: true }; out.scenes[cur].notes.push(raw.replace(/\*\*/g, '')); return; }
+        if (block && block.stat) block.lines.push(raw);
+      }
+      if (mode === 'scene' || mode === 'cast') {
+        const prof = PROFILE.exec(raw.trim());
+        if (prof && !/^lot\s*\d/i.test(prof[1])) { flush(); block = { type: 'npc', name: prof[1], desc: prof[2], lines: [], profile: true }; return; }
+        if (block && block.profile && (HR.test(raw) || /^\*\*(?:where to go next|loose thread)/i.test(raw.trim()) || /^\s*\u{1F3AD}/u.test(raw))) { flush(); }
+      }
+      if (block && !block.stat) { block.lines.push(raw); return; }
+      if (mode === 'life') { const m = /^\s*(?:[-*+]|\d+[.)])\s+(.+)$/.exec(raw); if (m) out.life.push(clean(m[1])); return; }
+      if ((mode === 'scene' || mode === 'cast' || mode === 'ref' || mode === 'flow') && cur >= 0) sceneLine(raw);
+    });
+    flush();
+    out.scenes.forEach((s) => { s.notes = s.notes.join('\n').replace(/\n{3,}/g, '\n\n').trim(); });
+    if (out.stats.npcNoStats) out.warnings.push(out.stats.npcNoStats + ' NPC(s) have no HP line; they are marked NO STATS PRINTED and get placeholder HP 10 / DEX 50 until you edit them.');
+    if (!out.scenes.length && !out.handouts.length && !out.npcs.length && !out.entities.length) out.warnings.push('Nothing recognisable found. Use “## Scene name” headings for scenes.');
+    return out;
+  }
+
+  /* ---------------- HTML ---------------- */
+  const ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', rsquo: '’', lsquo: '‘', ldquo: '“', rdquo: '”', ndash: '–', mdash: '—', times: '×' };
+  const dec = (s) => s.replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (m, e) => {
+    if (e[0] === '#') { const n = e[1].toLowerCase() === 'x' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10); return isFinite(n) ? String.fromCodePoint(n) : m; }
+    return ENT[e.toLowerCase()] != null ? ENT[e.toLowerCase()] : m;
+  });
+  const txt = (h) => dec(String(h).replace(/<br\s*\/?>/gi, ' ').replace(/<[^>]+>/g, '')).replace(/\s+/g, ' ').trim();
+  const cells = (row) => row.match(/<t[dh][^>]*>[\s\S]*?<\/t[dh]>/gi) || [];
+  const rowsOf = (html) => html.match(/<tr>[\s\S]*?<\/tr>/gi) || [];
+  function section(html, startRe, endRe) {
+    const a = html.search(startRe); if (a < 0) return '';
+    const rest = html.slice(a + 1); const b = endRe ? rest.search(endRe) : -1;
+    return b < 0 ? html.slice(a) : html.slice(a, a + 1 + b);
+  }
+  // Simple HTML to markdown so the scene parser can read an HTML prep document.
+  function htmlToMd(html) {
+    let s = String(html).replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, '').replace(/<pre[\s\S]*?<\/pre>/gi, '').replace(/<table[\s\S]*?<\/table>/gi, '');
+    s = s.replace(/<h([1-6])[^>]*>([\s\S]*?)<\/h\1>/gi, (m, n, t) => '\n' + '#'.repeat(+n) + ' ' + txt(t) + '\n');
+    s = s.replace(/<(strong|b)>([\s\S]*?)<\/\1>/gi, '**$2**').replace(/<(em|i)>([\s\S]*?)<\/\1>/gi, '*$2*');
+    s = s.replace(/<li[^>]*>/gi, '\n- ').replace(/<\/(p|div|ul|ol|blockquote)>/gi, '\n').replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, '');
+    return dec(s).replace(/\n{3,}/g, '\n\n');
+  }
+  function fromBlock(code, prov, find) {
+    const t = dec(code); const b = statBlock(t, find);
+    return Object.assign(b, { text: t.trim(), prov: prov || '' });
+  }
+  function parseActors(html, out, find) {
+    const A = section(html, /<h2[^>]*>\s*APPENDIX C/i, /<h2[^>]*>\s*APPENDIX D/i); if (!A) return;
+    const re = /<p><strong>([^<]+)<\/strong>((?:(?!<\/p>)[\s\S])*?)<br\s*\/?>\s*<em>((?:(?!<\/p>)[\s\S])*?)<\/em><\/p>\s*(?:<p>(?:(?!<\/p>)[\s\S])*<\/p>\s*)?<pre><code>([\s\S]*?)<\/code><\/pre>/g; let m;
+    while ((m = re.exec(A))) {
+      const raw = dec(m[1]).trim(); const rest = txt(m[2]).replace(/^[,\s]+/, ''); const prov = txt(m[3]);
+      const kind = /Foundry type:\s*(Creature|Entity|Unnatural)/i.test(prov) ? 'entity' : 'npc';
+      const b = fromBlock(m[4], prov.replace(/\s*Foundry type:.*$/i, '').trim(), find);
+      const name = /^[A-Z0-9 .,'’-]+$/.test(raw) ? titleCase(raw) : raw;
+      const notes = [name + (rest ? ', ' + rest : ''), b.prov && ('Source: ' + b.prov), b.text].filter(Boolean).join('\n');
+      const base = { name, stats: b.stats, hp: b.hp, wp: b.wp, san: b.san, armor: b.armor, skill: b.skill, dmg: b.dmg, lethality: b.lethality, skills: b.skills, attacks: b.attacks, powers: b.powers, hasStats: b.hp != null, notes };
+      if (kind === 'entity') {
+        const sl = /(?:Sanity|SAN)\s*loss[^:]*:\s*(\d+\s*\/\s*\d+D\d+(?:[+-]\d+)?|\d+\s*\/\s*\d+)/i.exec(b.text);
+        base.sanSpec = sl ? normSpec(sl[1]) : '';
+        if (!sl) out.warnings.push('Creature “' + name + '” has no “Sanity loss” line; set it on the Cast tab.');
+        out.entities.push(base);
+      } else { if (!base.hasStats) out.warnings.push('NPC “' + name + '” has no HP line; HP 10 until you edit.'); out.npcs.push(base); }
+    }
+  }
+  function parseSan(html, out) {
+    const D = section(html, /<h2[^>]*>\s*APPENDIX D/i, /<h2[^>]*>\s*APPENDIX E/i); if (!D) return;
+    const tables = D.match(/<table[\s\S]*?<\/table>/gi) || []; const names = out.entities.map((e) => e.name);
+    (tables[0] ? rowsOf(tables[0]) : []).slice(1).forEach((r) => {
+      const c = cells(r).map(txt); if (c.length < 5) return;
+      const noRoll = /no roll/i.test(c[4]);
+      const m = /(\d+\s*\/\s*)?(\d*D\d+(?:[+-]\d+)?|\d+)/i.exec(c[4].replace(/\(.*?\)/g, '')); if (!m) { out.warnings.push('Could not read the SAN loss “' + c[4] + '” in row ' + c[0] + '.'); return; }
+      const spec = noRoll ? normSpec(m[2]) : normSpec((m[1] || '') + m[2]);
+      const link = names.find((n) => new RegExp('\\b' + n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').split(' ')[0] + '\\b', 'i').test(c[2])) || '';
+      out.sanSources.push({ scene: c[1], what: c[2], who: c[3], spec: noRoll ? spec + '/' + spec : spec, noRoll, notes: c[5] || '', tag: c[6] || '', entity: link, cat: inferCat(c[2] + ' ' + (c[5] || '') + ' ' + (link ? 'creature' : '')) });
+    });
+    (tables[1] ? rowsOf(tables[1]) : []).slice(1).forEach((r) => { const c = cells(r).map(txt); if (c.length >= 3) out.sanGains.push({ scene: c[0], what: c[1], effect: c[2], tag: c[3] || '' }); });
+  }
+  function parseAppendices(html, opts) {
+    const out = { npcs: [], entities: [], sanSources: [], sanGains: [], warnings: [] };
+    html = String(html || ''); const find = makeFinder((opts || {}).skills);
+    if (!/APPENDIX [CD]/i.test(html)) return out;
+    parseActors(html, out, find); parseSan(html, out);
+    return out;
+  }
+
+  // One entry point: markdown or HTML.
+  function parseDoc(text, name, opts) {
+    const isHtml = /\.html?$/i.test(name || '') || /<h[1-4][\s>]/i.test(String(text).slice(0, 4000));
+    if (!isHtml) return parsePrep(text, opts);
+    const out = parsePrep(htmlToMd(text), opts); const ap = parseAppendices(text, opts);
+    const key = (x) => x.name.toLowerCase();
+    const seen = new Set(ap.npcs.map(key)); out.npcs = out.npcs.filter((n) => !seen.has(key(n))).concat(ap.npcs);
+    const seenE = new Set(ap.entities.map(key)); out.entities = out.entities.filter((n) => !seenE.has(key(n))).concat(ap.entities);
+    out.sanSources = out.sanSources.concat(ap.sanSources); out.sanGains = out.sanGains.concat(ap.sanGains); out.warnings = out.warnings.concat(ap.warnings);
+    if (!/APPENDIX [CD]/i.test(text)) out.warnings.push('No “APPENDIX C” (actors) or “APPENDIX D” (sanity sources) heading found, so only scenes and notes were read.');
+    return out;
+  }
+
+  const PREP_FORMAT = '# Scenario title\n## Scene name [TAG]\n- **Trigger** → Skill (-20%) → what they learn [CORE]\n- Occult (Frances): reveal tied to one Agent\n  - If they miss: fallback\n- SAN 1/1D6 on seeing it\n### Handout: Title\n> player-safe text\n### NPC: Name\nSTR 10 CON 12 DEX 11 INT 13 POW 10 CHA 9, HP 11, WP 10, SAN 50, Armor 0. Firearms 50%, damage 1D10\n### Entity: Name\nHP 20, Armor 3, SAN 1/1D8. Attacks: claws 60% 1D8, Lethality 10%\n### Clock: Name (6)\nwhat happens when it fills\n## Loose ends\n### Loose end: What was left behind\nKind: Witness\nWhere: place\nScene: Scene name\nNotices: who\nWhen: when\nNote: detail\n## Normal life\n- Name: small personal event';
+
+  /* Delta Green "## Loose ends" section: one "### Loose end: name" block each, with Kind/Where/Scene/Notices/When/Note lines. */
+  const LOOSE_KINDS = ['Body', 'Casings and ballistics', 'Witness', 'Paper trail', 'Digital trail', 'Vehicle', 'Property damage', 'Hole in the cover story', 'Other'];
+  function extractLoose(text) {
+    const lines = String(text || '').replace(/\r/g, '').split('\n'), keep = [], loose = []; let inSec = false, cur = null, fence = false;
+    const done = () => { if (cur) { loose.push(cur); cur = null; } };
+    lines.forEach((l) => {
+      if (/^\s*```/.test(l)) fence = !fence;
+      const h = !fence && /^(#{1,6})\s+(.*?)\s*#*\s*$/.exec(l);
+      if (h && h[1].length <= 2) { done(); inSec = /^loose ends?$/i.test(h[2].trim()); if (inSec) return; }
+      if (!inSec) { keep.push(l); return; }
+      if (h) { done(); const m = /^loose ends?\s*:\s*(.+)$/i.exec(h[2].trim()); if (m) cur = { what: clean(stripTags(m[1])), kind: 'Other', where: '', scene: '', who: '', when: '', note: '', mine: false }; return; }
+      if (!cur) return;
+      const f = /^\s*(?:[-*+]\s*)?\**(Kind|Where|Scene|Notices?|When|Note)\**\s*:\**\s*(.*)$/i.exec(l); if (!f) return;
+      const k = f[1].toLowerCase(), raw = f[2]; if (/\[(MINE|ADAPT)\b/i.test(raw)) cur.mine = true; const v = clean(stripTags(raw));
+      if (k === 'kind') cur.kind = LOOSE_KINDS.find((x) => x.toLowerCase() === v.toLowerCase()) || 'Other'; else if (k === 'where') cur.where = v; else if (k === 'scene') cur.scene = v; else if (/^notice/.test(k)) cur.who = v; else if (k === 'when') cur.when = v; else cur.note = v;
+    });
+    done(); return { loose: loose.filter((x) => x.what), rest: keep.join('\n') };
+  }
+
+  /* Import check: which lines of the source text are not found anywhere in the parsed result? Pure, no DOM. */
+  const LABELS = /^(kind|where|scene|notices|when|note|tie|ties|trigger|played in|aliases|sight|sound|feel|taste|smell|personality|phrasing|posture|pause|pfidget)\s*:\s*/i;
+  function lossReport(text, res) {
+    const norm = (t) => String(t).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').replace(/\s+/g, ' ').trim();
+    const blob = ' ' + norm(JSON.stringify(res || {})) + ' ';
+    const missed = []; let total = 0, fence = false;
+    String(text || '').replace(/\r/g, '').split('\n').forEach((raw, i) => {
+      if (/^\s*```/.test(raw)) { fence = !fence; return; }
+      if (fence || !raw.trim() || HR.test(raw) || /^\s*#{1,6}\s/.test(raw) || /^\s*\|[\s:|-]+\|\s*$/.test(raw) || /^\s*>?\s*!\[[^\]]*\]\([^)]*\)\s*$/.test(raw)) return;
+      let t = raw.replace(/^\s*>\s?/, '').replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '').replace(/\*\*/g, '').replace(/\[\s*(?:SRC|SOURCE|ADAPT|ADAPTATION|MINE|MY INVENTION)[^\]]*\]/gi, '').trim();
+      t = t.replace(/^\*+/, '').replace(LABELS, '');
+      const words = norm(t).split(' ').filter(Boolean); if (words.length < 3) return;
+      total++;
+      const whole = ' ' + words.join(' ') + ' ';
+      let ok = blob.indexOf(whole) >= 0;
+      if (!ok && words.length >= 6) { for (let j = 0; j + 4 <= words.length && !ok; j++) ok = blob.indexOf(' ' + words.slice(j, j + 4).join(' ') + ' ') >= 0; }
+      if (!ok && words.length >= 3 && words.length < 6) ok = blob.indexOf(' ' + words.slice(0, 3).join(' ') + ' ') >= 0;
+      if (!ok) missed.push({ n: i + 1, text: raw.trim().slice(0, 200) });
+    });
+    return { total, missed };
+  }
+  return { parsePrep, parseAppendices, parseDoc, extractLoose, htmlToMd, inferCat, lossReport, PREP_FORMAT };
+});
+
+
+};
+SRC.h.wiki = function (module, exports) {
+/* Scenario wiki core. Shared by the Handler Console and the Keeper Console. Pure functions, no DOM.
+   Turns a console's scenario state into a searchable, cross-linked set of entries
+   (scenes, people, locations, creatures, clues, events, handouts, clocks, SAN sources, tomes, reference),
+   and reads Location / Event blocks out of prep documents. */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory();
+  else root.Wiki = factory();
+})(typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+
+  /* ---------- kinds ---------- */
+  const KINDS = [
+    ['overview', 'Overview', 'Overview'], ['scene', 'Scenes', 'Scene'], ['investigation', 'Investigations', 'Investigation'], ['part', 'Parts', 'Part'], ['person', 'People', 'Person'], ['location', 'Locations', 'Location'],
+    ['creature', 'Creatures', 'Creature'], ['clue', 'Clues', 'Clue'], ['event', 'Events', 'Event'],
+    ['handout', 'Handouts', 'Handout'], ['clock', 'Clocks', 'Clock'], ['san', 'SAN sources', 'SAN source'],
+    ['tome', 'Tomes', 'Tome'], ['ref', 'Reference', 'Reference'],
+  ];
+  const KORDER = {}, KPLURAL = {}, KSINGLE = {};
+  KINDS.forEach((k, i) => { KORDER[k[0]] = i; KPLURAL[k[0]] = k[1]; KSINGLE[k[0]] = k[2]; });
+
+  const s = (v) => (v == null ? '' : String(v));
+  const uniq = (a) => { const seen = new Set(), out = []; a.forEach((x) => { const k = s(x).trim(); if (k && !seen.has(k.toLowerCase())) { seen.add(k.toLowerCase()); out.push(k); } }); return out; };
+  const lc = (x) => s(x).toLowerCase();
+  const reEsc = (x) => s(x).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+  /* ---------- text helpers ---------- */
+  const ALIAS_LINE = /^[ \t]*(?:[-*+][ \t]+)?\**(?:aliases?|aka|a\.k\.a\.|also known as)\**[ \t]*[:\-–][ \t]*(.+)$/gim;
+  function aliasesFrom(text) {
+    const out = []; let m; ALIAS_LINE.lastIndex = 0;
+    while ((m = ALIAS_LINE.exec(s(text)))) m[1].replace(/\*\*/g, '').split(/[,;]|\s\/\s/).forEach((p) => { const t = p.trim().replace(/^["“']|["”']$/g, ''); if (t) out.push(t); });
+    return out;
+  }
+  const HONOR = /^(?:dr|mr|mrs|ms|miss|prof|professor|sir|lady|lord|rev|reverend|father|sister|brother|capt|captain|col|colonel|gen|general|maj|major|lt|lieutenant|sgt|sergeant|det|detective|officer|special agent|agent|sheriff|deputy|judge|mayor|doctor|inspector|chief|commissioner|madame|monsieur|senator|governor)\.?\s+/i;
+  function personVariants(name) {
+    let base = s(name).replace(/["“][^"”]*["”]/g, ' ').replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
+    let guard = 0; while (HONOR.test(base) && guard++ < 3) base = base.replace(HONOR, '');
+    const parts = base.split(' ').filter(Boolean); const v = [];
+    if (base && base !== name) v.push(base);
+    if (parts.length >= 2) {
+      const last = parts[parts.length - 1].replace(/[.,]$/, ''), first = parts[0];
+      if (/^(jr|sr|ii|iii|iv)$/i.test(last)) { if (parts.length >= 3) v.push(parts[parts.length - 2]); } else if (last.length >= 4) v.push(last);
+      if (first.length >= 3 && /^[A-Z]/.test(first)) v.push(first);
+    }
+    return v;
+  }
+  const GENERIC = new Set(('the and for with from that this they them then when where what will would should could about after before into over under there their here have has had was were are not but you your our his her its out one two three four five six seven eight nine ten ' +
+    'scene scenes notes note clue clues event events night day days morning evening afternoon today tomorrow first second third last next other another each some all any none both ' +
+    'house office room door street road town city village park bar hall station hotel church shop store market school hospital lab farm barn field woods forest river lake hill home yard garden basement attic cellar kitchen office ' +
+    'man woman men women boy girl child people someone anyone everyone nobody police agent agents investigator investigators handler keeper player players').split(/\s+/));
+
+  /* Rich page content (parts, overview) is a list of items: {k:'list'|'ra'|'rolls'|'clue'|'warn'|'hook'|'note'|'text'|'table'|'next'|'san'|'code', ...}. This flattens it to text for search and links. */
+  const plainMd = (x) => s(x).replace(/\*\*/g, '').replace(/(^|\s)\*(?=\S)([^*]+?)(?<=\S)\*/g, '$1$2');
+  function richText(items) {
+    const out = [];
+    (items || []).forEach((it) => {
+      if (!it) return;
+      if (it.k === 'list') (it.items || []).forEach((x) => out.push(plainMd(x)));
+      else if (it.k === 'clock') out.push(plainMd(it.name) + ': ' + plainMd(it.text));
+      else if (it.k === 'h') out.push(plainMd(it.text));
+      else if (it.k === 'ra' || it.k === 'note') (it.lines || []).forEach((x) => out.push(plainMd(x)));
+      else if (it.k === 'rolls') (it.rows || []).forEach((r) => out.push(plainMd(r.roll) + ' → ' + plainMd(r.result)));
+      else if (it.k === 'table') (it.rows || []).forEach((r) => out.push(r.map(plainMd).join(' | ')));
+      else if (it.k === 'next') (it.rows || []).forEach((r) => out.push(plainMd(r.when) + ' → ' + plainMd(r.to)));
+      else if (it.k === 'clue') { out.push(plainMd(it.title)); (it.lines || []).forEach((x) => out.push(plainMd(x))); }
+      else if (it.k === 'warn' || it.k === 'hook') { out.push(plainMd(it.text)); (it.lines || []).forEach((x) => out.push(plainMd(x))); }
+      else if (it.text) out.push(plainMd(it.text));
+    });
+    return out.join('\n');
+  }
+
+  /* ---------- model -> entries ---------- */
+  function clueTitle(text, skill) {
+    let t = s(text).replace(/\s+/g, ' ').trim(); const i = t.indexOf(': ');
+    if (i > 3 && i <= 70) { const head = t.slice(0, i), tail = t.slice(i + 2).trim(); t = (skill && lc(head).startsWith(lc(skill)) && tail) ? tail : head; }
+    if (t.length > 70) t = t.slice(0, 67).replace(/\s+\S*$/, '') + '…';
+    return t;
+  }
+  const metaVals = (m) => (m || []).map((p) => s(p[1])).join(' ');
+
+  /* A model is: { title, notes, scenes, clues, handouts, people, creatures, locations, events, clocks, sans, gains, tomes, life }.
+     See fromHandler and fromKeeper below for how each console fills it in. */
+  function build(model) {
+    model = model || {}; const entries = [], byId = {};
+    const add = (e) => { e.aliases = uniq((e.aliases || []).concat(aliasesFrom(e.text))); e.text = s(e.text); e.meta = (e.meta || []).filter((p) => s(p[1]) !== ''); byId[e.id] = e; entries.push(e); return e; };
+
+    (model.scenes || []).forEach((sc, i) => add({ id: 'scene:' + sc.id, kind: sc.ref ? 'ref' : 'scene', title: s(sc.name) || '(untitled)', text: s(sc.notes), sub: s(sc.tag), tag: s(sc.tag), state: sc.state || 'todo', src: { t: 'scene', id: sc.id }, order: i }));
+    const sceneBy = (id) => (id ? byId['scene:' + id] : null);
+    (model.scenes || []).forEach((sc) => {
+      const e = byId['scene:' + sc.id]; if (!e) return;
+      e.glance = sc.glance || []; e.next = sc.next || []; e.here = sc.state === 'now'; e.ties = sc.ties || [];
+      const sh = /^scene\s*([0-9]+[a-z]?)\s*:/i.exec(s(sc.name)); if (sh) e.aliases.push('Scene ' + sh[1]);
+      e.baseText = e.text;
+      if (e.glance.length) e.text = [e.text, e.glance.map(plainMd).join('\n')].filter(Boolean).join('\n\n');
+    });
+    (model.investigations || []).forEach((v, i) => add({ id: 'investigation:' + v.id, kind: 'investigation', title: s(v.name), text: richText(v.items || v.rich), rich: v.items || v.rich || [], src: { t: 'investigation', id: v.id }, order: i, ties: v.ties || [] }));
+    (model.pages || []).forEach((pg, i) => add({ id: 'page:' + pg.id, kind: pg.kind === 'overview' ? 'overview' : 'ref', title: s(pg.title), text: richText(pg.items), rich: pg.items || [], order: i, src: { t: 'page', id: pg.id } }));
+    (model.parts || []).forEach((p, i) => { const sc = sceneBy(p.scene); add({ id: 'part:' + p.id, kind: 'part', title: s(p.name), text: richText(p.items), rich: p.items || [], sub: sc ? sc.title : '', sceneId: sc ? sc.id : '', prov: s(p.prov), here: !!p.here, src: { t: 'part', id: p.id }, order: i, meta: [['Source', p.prov]] }); });
+
+    const creatureNames = new Set((model.creatures || []).map((c) => lc(c.name)));
+    (model.people || []).forEach((p, i) => {
+      if (!p.pc && creatureNames.has(lc(p.name))) return;
+      add({ id: 'person:' + p.id, kind: 'person', title: s(p.name) || '(unnamed)', text: p.rich ? richText(p.rich) : s(p.notes), rich: p.rich || null, sub: s(p.role), aliases: p.aliases || [], meta: p.meta || [], fourPs: p.fourPs || null, pc: !!p.pc, src: { t: p.pc ? 'pc' : 'npc', id: p.id }, order: i });
+    });
+    (model.creatures || []).forEach((c, i) => add({ id: 'creature:' + c.id, kind: 'creature', title: s(c.name), text: c.rich ? richText(c.rich) : [s(c.notes), c.attacks && 'Attacks: ' + c.attacks, c.powers && 'Powers: ' + c.powers].filter(Boolean).join('\n'), rich: c.rich || null, sub: c.san ? 'SAN ' + c.san : '', meta: c.meta || [], san: s(c.san), src: { t: 'creature', id: c.id }, order: i }));
+    (model.people || []).forEach((p) => { const e = byId['person:' + p.id]; if (e) e.appears = (p.appears || []).map((id) => 'scene:' + id).filter((id) => byId[id]); });
+    (model.locations || []).forEach((l, i) => add({ id: 'location:' + l.id, kind: 'location', title: s(l.name), text: l.rich ? richText(l.rich) : s(l.notes), rich: l.rich || null, parentId: l.parent ? 'location:' + l.parent : '', senses: l.senses || null, aliases: l.aliases || [], src: { t: 'location', id: l.id }, partId: l.part ? 'part:' + l.part : '', order: i, editable: true }));
+    (model.events || []).forEach((ev, i) => add({ id: 'event:' + ev.id, kind: 'event', title: s(ev.name), text: ev.rich ? richText(ev.rich) : s(ev.notes), rich: ev.rich || null, ties: ev.ties || [], sub: s(ev.when), when: s(ev.when), meta: [['When', ev.when], ['Triggered by', ev.trigger]], aliases: ev.aliases || [], src: { t: 'event', id: ev.id }, order: i, editable: true }));
+    (model.handouts || []).forEach((h, i) => add({ id: 'handout:' + h.id, kind: 'handout', title: s(h.title), text: s(h.text), sub: s(h.kind), src: { t: 'handout', id: h.id }, order: i }));
+    (model.tomes || []).forEach((t, i) => add({ id: 'tome:' + t.id, kind: 'tome', title: s(t.name), text: [s(t.notes), t.spells && 'Spells: ' + t.spells].filter(Boolean).join('\n'), meta: [['Mythos', t.gain != null ? '+' + t.gain : ''], ['SAN loss', t.loss]], src: { t: 'tome', id: t.id }, order: i }));
+    (model.clocks || []).forEach((c, i) => add({ id: 'clock:' + c.id, kind: 'clock', title: s(c.name), text: s(c.note), sub: c.filled + '/' + c.segs, meta: [['Filled', c.filled + ' of ' + c.segs]], src: { t: 'clock', id: c.id }, order: i }));
+    (model.clues || []).forEach((c, i) => {
+      const sc = sceneBy(c.scene);
+      add({ id: 'clue:' + c.id, kind: 'clue', title: clueTitle(c.text, c.skill), text: [s(c.text), c.alt && 'If they miss: ' + c.alt].filter(Boolean).join('\n'), sub: s(c.skill), core: !!c.core, found: !!c.found, skill: s(c.skill), mod: c.mod || 0, pc: s(c.pc), san: s(c.san), alt: s(c.alt), sceneId: sc ? sc.id : '', partId: c.part ? 'part:' + c.part : '',
+        meta: [['Skill', c.skill && c.skill + (c.mod ? ' ' + (c.mod > 0 ? '+' : '') + c.mod + '%' : '') + (c.diff && c.diff !== 'regular' ? ' (' + c.diff + ')' : '')], ['For', c.pc], ['SAN', c.san], ['Core', c.core ? 'yes' : '']], src: { t: 'clue', id: c.id }, order: i });
+    });
+    const scenesByName = {}, plain = entries.filter((e) => e.kind === 'scene');
+    plain.forEach((e) => { scenesByName[lc(e.title)] = e; });
+    const sceneFromLabel = (lab) => { const t = lc(lab).trim(); if (!t) return null; if (scenesByName[t]) return scenesByName[t]; const n = /^(?:scene\s*)?(\d+)\b/.exec(t); if (n && plain[+n[1] - 1]) return plain[+n[1] - 1]; return plain.find((e) => lc(e.title).includes(t) || t.includes(lc(e.title))) || null; };
+    (model.sans || []).forEach((x, i) => {
+      const sc = sceneFromLabel(x.scene);
+      add({ id: 'san:' + x.id, kind: 'san', title: s(x.what), text: [s(x.notes), x.who && 'Who rolls: ' + x.who].filter(Boolean).join('\n'), sub: s(x.spec), sceneId: sc ? sc.id : '', entityName: s(x.entity), meta: [['SAN loss', x.noRoll ? 'lose ' + s(x.spec).split('/')[0] + ', no roll' : x.spec], ['Scene', x.scene]], src: { t: 'san', id: x.id }, order: i });
+    });
+
+    /* REACTIONS: approach → response ; approach → response (a line on a person's notes) becomes a table */
+    entries.forEach((e) => {
+      if (e.kind !== 'person' && e.kind !== 'creature') return;
+      const m = /^[ \t]*(?:[-*+]\s*)?\**REACTIONS?\**\s*[:\-–]\s*(.+)$/im.exec(e.text); if (!m) return;
+      const rows = m[1].split(/\s*;\s*/).map((p) => { const q = p.split(/\s*(?:→|->|=>|—>)\s*/); return q.length > 1 ? { how: q[0].trim(), resp: q.slice(1).join(' → ').trim() } : null; }).filter(Boolean);
+      if (!rows.length) return;
+      e.reactions = rows; e.text = e.text.replace(m[0], '').replace(/\n{3,}/g, '\n\n').trim();
+    });
+    entries.forEach((e) => { e.tl = lc(e.title); e.al = lc(e.aliases.join(' | ')); e.hay = lc(e.title + ' | ' + e.aliases.join(' | ') + ' | ' + e.sub + ' | ' + e.text + ' | ' + metaVals(e.meta)); });
+
+    /* needles for auto-linking */
+    const LINKABLE = { scene: 1, investigation: 1, person: 1, location: 1, creature: 1, handout: 1, clock: 1, event: 1, tome: 1 };
+    const cand = new Map(); // needle(lower) -> Map(entryId -> isTitle)
+    const put = (n, e, isTitle) => { const k = lc(n).trim(); if (!k) return; if (!cand.has(k)) cand.set(k, new Map()); const m = cand.get(k); m.set(e.id, (m.get(e.id) || false) || isTitle); };
+    entries.forEach((e) => {
+      if (!LINKABLE[e.kind]) return;
+      const one = (n, isTitle, min) => { const t = s(n).trim(); if (t.length < min) return; if (!isTitle && !/\s/.test(t) && GENERIC.has(lc(t))) return; put(t, e, isTitle); };
+      if (e.kind === 'scene') one(e.title, true, 5);
+      else one(e.title, true, 3);
+      e.aliases.forEach((a) => one(a, false, 3));
+      if (e.kind === 'person') personVariants(e.title).forEach((v) => one(v, false, 3));
+    });
+    const needleMap = {};
+    cand.forEach((owners, k) => {
+      if (owners.size === 1) { needleMap[k] = owners.keys().next().value; return; }
+      const titled = Array.from(owners.entries()).filter((p) => p[1]).map((p) => p[0]);
+      if (titled.length === 1) needleMap[k] = titled[0];
+    });
+    const keys = Object.keys(needleMap).sort((a, b) => b.length - a.length);
+    const re = keys.length ? new RegExp('(?<![\\p{L}\\p{N}_])(?:' + keys.map(reEsc).join('|') + ')(?![\\p{L}\\p{N}_])', 'giu') : null;
+
+    const out = {}, inn = {}, clues = {};
+    entries.forEach((e) => { out[e.id] = new Set(); inn[e.id] = new Set(); });
+    const link = (a, b) => { if (a !== b && out[a] && out[b]) { out[a].add(b); inn[b].add(a); } };
+    entries.forEach((e) => {
+      if (re) { re.lastIndex = 0; let m; const text = e.text; while ((m = re.exec(text))) { const id = needleMap[lc(m[0])]; if (id) link(e.id, id); if (m.index === re.lastIndex) re.lastIndex++; } }
+      if ((e.kind === 'clue' || e.kind === 'san') && e.sceneId) { link(e.id, e.sceneId); link(e.sceneId, e.id); if (e.kind === 'clue') (clues[e.sceneId] = clues[e.sceneId] || []).push(e.id); }
+      if (e.kind === 'clue' && e.pc) { const pe = entries.find((p) => p.kind === 'person' && p.pc && (lc(p.title).split(/\s+/).includes(lc(e.pc)) || lc(p.title) === lc(e.pc))); if (pe) link(e.id, pe.id); }
+      if (e.kind === 'san' && e.entityName) { const ce = entries.find((p) => p.kind === 'creature' && lc(p.title) === lc(e.entityName)); if (ce) link(e.id, ce.id); }
+    });
+    entries.forEach((e) => {
+      if (e.kind === 'part' && e.sceneId) { link(e.id, e.sceneId); link(e.sceneId, e.id); }
+      if (e.parentId && byId[e.parentId]) { link(e.id, e.parentId); link(e.parentId, e.id); e.sub = byId[e.parentId].title; }
+      if (e.partId && byId[e.partId]) { link(e.id, e.partId); link(e.partId, e.id); }
+      if (e.appears) e.appears.forEach((id) => { link(e.id, id); link(id, e.id); });
+      e.tieIds = []; const tl = e.ties || []; const hit = (nm) => entries.find((x) => x.id !== e.id && x.kind !== 'part' && x.kind !== 'clue' && x.kind !== 'san' && lc(x.title) === lc(nm));
+      for (let a = 0; a < tl.length; a++) { let o = hit(tl[a]), used = 1; for (let z = tl.length; z > a + 1 && !o; z--) { const cand = hit(tl.slice(a, z).join(', ')); if (cand) { o = cand; used = z - a; } } if (o) { e.tieIds.push(o.id); link(e.id, o.id); link(o.id, e.id); a += used - 1; } }
+    });
+    const partsOf = {}; entries.forEach((e) => { if (e.kind === 'part' && e.sceneId) (partsOf[e.sceneId] = partsOf[e.sceneId] || []).push(e.id); });
+    const sorter = (a, b) => { const ea = byId[a], eb = byId[b]; return (KORDER[ea.kind] - KORDER[eb.kind]) || ((ea.order || 0) - (eb.order || 0)) || ea.tl.localeCompare(eb.tl); };
+    const arr = (m) => { const o = {}; Object.keys(m).forEach((k) => { o[k] = Array.from(m[k]).sort(sorter); }); return o; };
+    const counts = {}; entries.forEach((e) => { counts[e.kind] = (counts[e.kind] || 0) + 1; });
+    return { entries, byId, out: arr(out), inn: arr(inn), clues, parts: partsOf, counts, needleMap, re, title: s(model.title), notes: s(model.notes), life: model.life || [], gains: model.gains || [] };
+  }
+
+  /* Text split into plain and link segments, for rendering clickable names. */
+  function link(index, text, selfId) {
+    text = s(text); const segs = []; const re = index && index.re; if (!re) return [{ s: text }];
+    re.lastIndex = 0; let last = 0, m;
+    while ((m = re.exec(text))) {
+      const id = index.needleMap[lc(m[0])];
+      if (m.index === re.lastIndex) re.lastIndex++;
+      if (!id || id === selfId) continue;
+      if (m.index > last) segs.push({ s: text.slice(last, m.index) });
+      segs.push({ s: m[0], id }); last = m.index + m[0].length;
+    }
+    if (last < text.length) segs.push({ s: text.slice(last) });
+    return segs.length ? segs : [{ s: text }];
+  }
+
+  /* ---------- search ---------- */
+  function tokens(q) {
+    const kinds = []; const terms = [];
+    String(q || '').replace(/(?:kind|type|k):(\w+)|"([^"]+)"|(\S+)/gi, (m, k, phrase, w) => {
+      if (k) { const key = lc(k).replace(/s$/, ''); const hit = KINDS.find((x) => x[0] === key || x[1].toLowerCase().startsWith(key)); if (hit) kinds.push(hit[0]); }
+      else terms.push(lc(phrase || w));
+      return m;
+    });
+    return { kinds, terms };
+  }
+  function snippet(e, terms) {
+    const t = e.text.replace(/\s+/g, ' ');
+    if (!t) return null; const low = lc(t); let at = -1, len = 0;
+    for (const w of terms) { const i = low.indexOf(w); if (i >= 0 && (at < 0 || i < at)) { at = i; len = w.length; } }
+    if (at < 0) return { before: t.slice(0, 110), hit: '', after: t.length > 110 ? '…' : '' };
+    const a = Math.max(0, at - 50), b = Math.min(t.length, at + len + 70);
+    return { before: (a > 0 ? '…' : '') + t.slice(a, at), hit: t.slice(at, at + len), after: t.slice(at + len, b) + (b < t.length ? '…' : '') };
+  }
+  function search(index, q, opts) {
+    opts = opts || {}; const tk = tokens(q); const kinds = (opts.kinds && opts.kinds.length ? opts.kinds : []).concat(tk.kinds); if (kinds.indexOf('person') >= 0 && kinds.indexOf('creature') < 0) kinds.push('creature');
+    if (!tk.terms.length && !kinds.length) return [];
+    const res = [];
+    index.entries.forEach((e) => {
+      if (kinds.length && kinds.indexOf(e.kind) < 0) return;
+      let score = 0, ok = true;
+      for (const w of tk.terms) {
+        if (e.hay.indexOf(w) < 0) { ok = false; break; }
+        if (e.tl === w) score += 40; else if (e.tl.startsWith(w)) score += 24; else if (new RegExp('(?:^|[^\\p{L}\\p{N}])' + reEsc(w), 'u').test(e.tl)) score += 16; else if (e.tl.indexOf(w) >= 0) score += 10;
+        if (e.al.indexOf(w) >= 0) score += 14;
+        if (e.text) { const low = lc(e.text); let c = 0, i = low.indexOf(w); while (i >= 0 && c < 5) { c++; i = low.indexOf(w, i + w.length); } score += c; }
+        if (e.sub && lc(e.sub).indexOf(w) >= 0) score += 3;
+      }
+      if (!ok) return;
+      if (!tk.terms.length) score = 1;
+      if (e.kind === 'ref') score -= 1;
+      res.push({ entry: e, score, snip: snippet(e, tk.terms) });
+    });
+    res.sort((a, b) => (b.score - a.score) || (KORDER[a.entry.kind] - KORDER[b.entry.kind]) || ((a.entry.order || 0) - (b.entry.order || 0)));
+    return opts.limit ? res.slice(0, opts.limit) : res;
+  }
+  function browse(index, kinds) {
+    const groups = [];
+    KINDS.forEach((k) => {
+      if (kinds && kinds.length && kinds.indexOf(k[0]) < 0 && !(k[0] === 'creature' && kinds.indexOf('person') >= 0)) return;
+      const list = index.entries.filter((e) => e.kind === k[0]); if (!list.length) return;
+      const keep = k[0] === 'scene' || k[0] === 'ref' || k[0] === 'clue' || k[0] === 'event' || k[0] === 'clock';
+      groups.push({ kind: k[0], label: k[1], entries: keep ? list.slice() : list.slice().sort((a, b) => a.tl.localeCompare(b.tl)) });
+    });
+    return groups;
+  }
+  const group = (index, ids) => { const g = {}; (ids || []).forEach((id) => { const e = index.byId[id]; if (e) (g[e.kind] = g[e.kind] || []).push(e); }); return KINDS.filter((k) => g[k[0]]).map((k) => ({ kind: k[0], label: k[1], entries: g[k[0]] })); };
+
+  /* ---------- timeline ordering ---------- */
+  const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+  function whenKey(w) {
+    const t = lc(w); const y = /\b(1[0-9]{3}|20[0-9]{2})\b/.exec(t); if (!y) return null;
+    let mo = 0; MONTHS.forEach((m, i) => { if (new RegExp('\\b' + m).test(t)) mo = i + 1; });
+    const n = /(\d{4})[-/](\d{1,2})(?:[-/](\d{1,2}))?/.exec(t); if (n) return (+n[1]) * 10000 + (+n[2]) * 100 + (+(n[3] || 0));
+    const d = /\b(\d{1,2})(?:st|nd|rd|th)?\b/.exec(t.replace(y[0], ''));
+    return (+y[1]) * 10000 + mo * 100 + (d ? +d[1] : 0);
+  }
+  function sortEvents(events) {
+    const keys = events.map((e) => whenKey(e.when)); if (keys.some((k) => k == null)) return events.slice();
+    return events.map((e, i) => [e, keys[i], i]).sort((a, b) => (a[1] - b[1]) || (a[2] - b[2])).map((p) => p[0]);
+  }
+
+  /* ---------- reading Location / Event blocks from prep text ---------- */
+  const HEAD = /^(#{1,6})\s+(.*?)\s*#*\s*$/;
+  const TYPED = /^(location|place|site|event|investigation|sublocation)s?\s*[:\-–—]\s*(.+)$/i;
+  const SECTION = /^(locations?|places|sites|events|timeline|chronology|key events|backstory|investigations?)$/i;
+  const cleanLine = (l) => s(l).replace(/\*\*/g, '').replace(/(^|\s)\*(?=\S)([^*]+?)(?<=\S)\*(?=\s|[.,;:!?)]|$)/g, '$1$2').replace(/\s+$/, '');
+  const cleanTitle = (t) => cleanLine(t).replace(/\[\s*(?:SOURCE|SRC|ADAPTATION|ADAPT|MY INVENTION|MINE)[^\]]*\]/gi, '').replace(/\s+/g, ' ').trim();
+  function bodyText(lines) { return lines.map(cleanLine).join('\n').replace(/^\n+|\n+$/g, '').replace(/\n{3,}/g, '\n\n'); }
+
+  /* markdown lines -> rich page items (the same items the console wiki shows) */
+  const META = /^\s*(?:[-*+]\s*)?\**(tie|ties|trigger|played in|when|aliases|sight|sound|feel|taste|smell)\**\s*:\**\s*(.*)$/i;
+  function splitMeta(lines) {
+    const meta = {}, body = [];
+    let fence = false;
+    lines.forEach((l) => {
+      if (/^\s*```/.test(l)) fence = !fence;
+      const m = !fence && META.exec(l);
+      if (m) { const k = m[1].toLowerCase().replace(/^ties$/, 'tie'); meta[k] = (meta[k] ? meta[k] + '; ' : '') + cleanLine(m[2]); } else body.push(l);
+    });
+    return { meta, body };
+  }
+  const splitNames = (v) => s(v).split(/\s*;\s*|\s*\]\]\s*,?\s*\[\[\s*/).map((x) => x.replace(/^\[\[|\]\]$/g, '').trim()).filter(Boolean).reduce((a, x) => (a.indexOf(x) < 0 ? a.concat([x]) : a), []);
+  const splitTies = (v) => (/;/.test(v) || /\[\[/.test(v) ? splitNames(v) : s(v).split(/\s*,\s*/).map((x) => x.trim()).filter(Boolean));
+  const stripSym = (t) => t.replace(/^[\s📖➡️🔎▶⏱️]+/u, '').trim();
+  function mdToRich(lines) {
+    const out = []; let i = 0;
+    const isTab = (l) => /^\s*\|/.test(l), isQuote = (l) => /^\s*>/.test(l), isList = (l) => /^\s*(?:[-*+]|\d+[.)])\s+/.test(l);
+    const special = (t) => /^(🔍|🧠|⚠️|🎭|⏱)/u.test(t);
+    while (i < lines.length) {
+      const l = lines[i], t = l.trim();
+      if (!t) { i++; continue; }
+      if (/^\s*```/.test(l)) { const code = []; i++; while (i < lines.length && !/^\s*```/.test(lines[i])) code.push(lines[i++]); i++; out.push({ k: 'code', text: code.join('\n') }); continue; }
+      const h = HEAD.exec(l);
+      if (h) {
+        const raw = cleanTitle(h[2]);
+        if (/📖|read-?aloud/i.test(raw) && isQuote(lines[i + 1] || '') ) { i++; continue; }
+        if (/➡️|where to go next|leads to/i.test(raw)) { out.push({ k: 'h', text: stripSym(raw) }); i++; continue; }
+        out.push({ k: 'h', text: stripSym(raw) }); i++; continue;
+      }
+      if (isTab(l)) {
+        const rows = []; while (i < lines.length && isTab(lines[i])) { rows.push(lines[i].trim().replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map((c) => cleanLine(c.replace(/\\\|/g, '|').trim()))); i++; }
+        const head = rows[0], data = rows.slice(1).filter((r) => !r.every((c) => /^:?-{2,}:?$/.test(c)));
+        const hj = head.join(' ');
+        if (/Go to/i.test(hj) && /When/i.test(hj)) out.push({ k: 'next', rows: data.map((r) => ({ when: r[0] || '', to: r[1] || '' })) });
+        else if (/🎲/.test(hj)) out.push({ k: 'rolls', head: head.map(stripSym), rows: data.map((r) => ({ roll: r[0] || '', result: r.slice(1).join(' | ') })) });
+        else out.push({ k: 'table', head: head, rows: data });
+        continue;
+      }
+      if (isQuote(l)) {
+        const q = []; while (i < lines.length && isQuote(lines[i])) { q.push(lines[i].replace(/^\s*>\s?/, '')); i++; }
+        const ql = q.map((x) => x.trim()).filter(Boolean);
+        const prevH = out.length === 0 ? '' : '';
+        if (ql.length && /▶|AT A GLANCE/i.test(ql[0])) { const items = ql.slice(1).map((x) => x.replace(/^[-*+]\s*/, '')); out.push({ k: 'h', text: 'At a glance' }); if (items.length) out.push({ k: 'list', ordered: false, items }); continue; }
+        const allItalic = ql.length && ql.every((x) => /^\*[^*].*\*$/.test(x) || /^_.+_$/.test(x) || /^["“”].*["“”]$/.test(x) || /^\*"/.test(x));
+        const afterRA = /📖|read-?aloud/i.test(lines[Math.max(0, i - q.length - 1)] || '') ;
+        if (allItalic || afterRA) out.push({ k: 'ra', lines: ql }); else out.push({ k: 'note', lines: ql });
+        continue;
+      }
+      if (special(t)) {
+        const sym = /^(🔍|🧠|⚠️|🎭|⏱)/u.exec(t)[1], rest = t.replace(/^(🔍|🧠|⚠️|🎭|⏱)️?\s*/u, '');
+        if (sym === '🔍') out.push({ k: 'clue', title: rest, lines: [] });
+        else if (sym === '🧠') out.push({ k: 'san', text: rest });
+        else if (sym === '⚠️') out.push({ k: 'warn', text: rest, lines: [] });
+        else if (sym === '🎭') out.push({ k: 'hook', text: rest, lines: [] });
+        else out.push({ k: 'text', text: '⏱ ' + rest });
+        i++; continue;
+      }
+      if (isList(l)) {
+        const ordered = /^\s*\d+[.)]/.test(l); const items = [];
+        while (i < lines.length && (isList(lines[i]) || (/^\s{2,}\S/.test(lines[i]) && items.length))) {
+          if (isList(lines[i]) && !/^\s{2,}/.test(lines[i])) items.push(lines[i].replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '').trim());
+          else items[items.length - 1] += '\n  - ' + lines[i].replace(/^\s*(?:[-*+]|\d+[.)])?\s*/, '').trim();
+          i++;
+        }
+        out.push({ k: 'list', ordered, items }); continue;
+      }
+      const para = []; while (i < lines.length && lines[i].trim() && !HEAD.exec(lines[i]) && !isTab(lines[i]) && !isQuote(lines[i]) && !isList(lines[i]) && !special(lines[i].trim()) && !/^\s*```/.test(lines[i])) para.push(lines[i++].trim());
+      if (para.length) out.push({ k: 'text', text: para.join(' ') }); else i++;
+    }
+    return out;
+  }
+  const structured = (lines) => lines.some((l) => HEAD.exec(l) || /^\s*\|/.test(l) || /^\s*>/.test(l) || /^\s*(?:[-*+]|\d+[.)])\s+/.test(l) || /^\s*(🔍|🧠|⚠️|🎭)/u.test(l));
+  const playedIn = (v) => (v ? [{ k: 'h', text: 'Played in' }, { k: 'list', ordered: false, items: splitNames(v).map((n) => '[[' + n + ']]') }] : []);
+  /* a location, investigation or event block -> entry with optional rich page */
+  function blockEntry(kind, title, lines) {
+    const sm = splitMeta(lines); const m = sm.meta; let name = cleanTitle(title), when = '';
+    const mm = (kind === 'event') && /^(.*?)\s*\(([^)]{2,40})\)\s*$/.exec(name); if (mm) { name = mm[1].trim(); when = mm[2].trim(); }
+    if (m.when && !when) when = m.when;
+    const ties = m.tie ? splitTies(m.tie) : []; const aliases = m.aliases ? s(m.aliases).split(/\s*,\s*/).filter(Boolean) : [];
+    const e = { name, when, notes: bodyText(sm.body), aliases, ties };
+    if (m.trigger) e.trigger = m.trigger;
+    const sn = {}; ['sight', 'sound', 'feel', 'taste', 'smell'].forEach((k) => { if (m[k] && s(m[k]) && !/^(n\/a|none|not relevant|-)$/i.test(s(m[k]))) sn[k] = s(m[k]); }); if (Object.keys(sn).length) e.senses = sn;
+    const need = kind === 'investigation' || m.trigger || m.tie || m['played in'] || structured(sm.body);
+    if (need) {
+      let rich = [];
+      if (m.trigger) rich = rich.concat([{ k: 'h', text: 'What triggers it' }, { k: 'text', text: m.trigger }]);
+      rich = rich.concat(mdToRich(sm.body)).concat(playedIn(m['played in']));
+      e.rich = rich; e.scenes = m['played in'] ? splitNames(m['played in']) : [];
+    }
+    return e;
+  }
+  function eventFrom(title, lines) {
+    let name = cleanTitle(title), when = ''; const m = /^(.*?)\s*\(([^)]{2,40})\)\s*$/.exec(name); if (m) { name = m[1].trim(); when = m[2].trim(); }
+    let body = bodyText(lines);
+    body = body.replace(/^(?:[-*+]\s*)?when\s*:\s*(.+)$/im, (x, w) => { if (!when) when = w.trim(); return ''; }).replace(/\n{3,}/g, '\n\n').trim();
+    return { name, when, notes: body };
+  }
+  function extract(text) {
+    const lines = s(text).replace(/\r/g, '').split('\n');
+    const rest = [], locations = [], events = [], investigations = [], warnings = [];
+    let fence = false, i = 0;
+    const levelOf = (l) => { const h = HEAD.exec(l); return h ? h[1].length : 0; };
+    const blockEnd = (from, level) => { let j = from; while (j < lines.length) { if (/^\s*```/.test(lines[j])) { j++; while (j < lines.length && !/^\s*```/.test(lines[j])) j++; j++; continue; } const lv = levelOf(lines[j]); if (lv && lv <= level) break; j++; } return j; };
+    const emitTyped = (kd, title, body, level) => {
+      if (kd === 'event') events.push(blockEntry('event', title, body));
+      else if (kd === 'investigation') investigations.push(blockEntry('investigation', title, body));
+      else {
+        const own = [], subs = []; let k2 = 0;
+        while (k2 < body.length) {
+          const sh = HEAD.exec(body[k2]); const st = sh && TYPED.exec(cleanTitle(sh[2]));
+          if (st && /^(sublocation|location|place|site)/i.test(st[1]) && sh[1].length > level) {
+            let e2 = k2 + 1; while (e2 < body.length && !(HEAD.exec(body[e2]) && HEAD.exec(body[e2])[1].length <= sh[1].length)) e2++;
+            subs.push(blockEntry('location', st[2], body.slice(k2 + 1, e2))); k2 = e2; continue;
+          }
+          own.push(body[k2]); k2++;
+        }
+        const par = blockEntry('location', title, own); locations.push(par);
+        subs.forEach((sb) => { sb.parent = par.name; locations.push(sb); });
+      }
+    };
+    while (i < lines.length) {
+      const l = lines[i];
+      if (/^\s*```/.test(l)) { fence = !fence; rest.push(l); i++; continue; }
+      if (fence) { rest.push(l); i++; continue; }
+      const h = HEAD.exec(l);
+      if (!h) { rest.push(l); i++; continue; }
+      const level = h[1].length, title = cleanTitle(h[2]);
+      const typed = TYPED.exec(title);
+      if (typed) {
+        const end = blockEnd(i + 1, level), body = lines.slice(i + 1, end);
+        emitTyped(typed[1].toLowerCase(), typed[2], body, level);
+        i = end; continue;
+      }
+      if (SECTION.test(title)) {
+        const kindIsLoc = /^(locations?|places|sites)$/i.test(title), kindIsInv = /^investigations?$/i.test(title);
+        const end = blockEnd(i + 1, level), body = lines.slice(i + 1, end);
+        let k = 0, any = false; const loose = [];
+        while (k < body.length) {
+          const sh = HEAD.exec(body[k]);
+          if (sh) {
+            let e2 = k + 1; while (e2 < body.length && !(HEAD.exec(body[e2]) && HEAD.exec(body[e2])[1].length <= sh[1].length)) e2++;
+            const blk = body.slice(k + 1, e2); any = true;
+            const tp = TYPED.exec(cleanTitle(sh[2])); const kd2 = tp ? (/^sublocation|^location|^place|^site/i.test(tp[1]) ? 'location' : tp[1].toLowerCase()) : (kindIsLoc ? 'location' : kindIsInv ? 'investigation' : 'event');
+            emitTyped(kd2, tp ? tp[2] : sh[2], blk, sh[1].length);
+            k = e2; continue;
+          }
+          loose.push(body[k]); k++;
+        }
+        loose.forEach((b) => {
+          const m = /^\s*(?:[-*+]|\d+[.)])\s+(.+)$/.exec(b); if (!m) return; const t = cleanLine(m[1]);
+          if (kindIsLoc) { const p = /^(.{2,60}?)\s*[:—–-]\s+(.+)$/.exec(t); locations.push({ name: (p ? p[1] : t).trim(), notes: p ? p[2].trim() : '', aliases: [] }); any = true; }
+          else {
+            const p = /^(.{1,50}?)\s*[:—–]\s+(.+)$/.exec(t) || /^(\d{4}(?:[-/]\d{1,2}(?:[-/]\d{1,2})?)?)\s+-\s+(.+)$/.exec(t);
+            const when = p ? p[1].trim() : '', note = p ? p[2].trim() : t; const nm = note.split(/(?<=[.!?])\s/)[0].slice(0, 70);
+            events.push({ name: nm, when, notes: note }); any = true;
+          }
+        });
+        if (!any) warnings.push('The “' + title + '” section had nothing in it I could read as a list.');
+        i = end; continue;
+      }
+      rest.push(l); i++;
+    }
+    return { rest: rest.join('\n'), locations: locations.filter((x) => x.name), events: sortEvents(events.filter((x) => x.name)), investigations: investigations.filter((x) => x.name), warnings };
+  }
+
+  /* ---------- place suggestions from scene titles ---------- */
+  const PLACE = /\b(house|manor|estate|mansion|villa|castle|hotel|inn|motel|lodge|church|chapel|cathedral|cemetery|graveyard|warehouse|factory|mill|plant|office|building|tower|hospital|asylum|clinic|morgue|lab|laboratory|bar|tavern|pub|club|restaurant|cafe|diner|station|depot|airport|airfield|dock|docks|harbor|harbour|port|pier|ship|boat|farm|ranch|barn|cabin|camp|school|university|college|library|museum|gallery|theater|theatre|bank|store|shop|market|mine|cave|caves|crypt|tomb|temple|bridge|tunnel|road|highway|street|avenue|park|forest|woods|island|lake|river|apartment|residence|bunker|base|compound|prison|jail|precinct|courthouse|town hall|city hall|ruins|catacombs|sewer|sewers|basement|attic|cellar)\b/i;
+  const PLACE_G = new RegExp(PLACE.source, 'gi');
+  function suggestLocations(scenes, existing) {
+    const have = new Set((existing || []).map((x) => lc(x.name))); const out = [];
+    (scenes || []).forEach((sc) => {
+      if (sc.ref) return; let name = cleanTitle(sc.name).replace(/^(?:scene|part|chapter|act)\s*\d+\s*[:.\-–—]\s*/i, '').replace(/\s*[—–-]\s*(?:you are here|already run).*$/i, '').trim();
+      if (!name || name.length > 60 || !PLACE.test(name)) return;
+      const k = lc(name); if (have.has(k)) return;
+      const pw = (name.match(PLACE_G) || []).map(lc); if (pw.length && (existing || []).some((x) => pw.some((w) => lc(x.name).indexOf(w) >= 0))) return; // a real Location block already covers this kind of place
+      have.add(k);
+      out.push({ name, notes: 'Suggested from the scene “' + name + '”. Describe the place here.', aliases: [], suggested: true });
+    });
+    return out;
+  }
+
+  /* ---------- minimal HTML to markdown (for HTML prep documents) ---------- */
+  const ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', rsquo: '’', lsquo: '‘', ldquo: '“', rdquo: '”', ndash: '–', mdash: '—' };
+  const dec = (x) => x.replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (m, e) => { if (e[0] === '#') { const n = e[1].toLowerCase() === 'x' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10); return isFinite(n) ? String.fromCodePoint(n) : m; } return ENT[e.toLowerCase()] != null ? ENT[e.toLowerCase()] : m; });
+  function htmlToMd(html) {
+    let t = s(html).replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>|<pre[\s\S]*?<\/pre>|<table[\s\S]*?<\/table>/gi, '');
+    t = t.replace(/<h([1-6])[^>]*>([\s\S]*?)<\/h\1>/gi, (m, n, x) => '\n' + '#'.repeat(+n) + ' ' + dec(x.replace(/<[^>]+>/g, '')).replace(/\s+/g, ' ').trim() + '\n');
+    t = t.replace(/<(strong|b)>([\s\S]*?)<\/\1>/gi, '**$2**').replace(/<li[^>]*>/gi, '\n- ').replace(/<\/(p|div|ul|ol|blockquote)>/gi, '\n').replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, '');
+    return dec(t).replace(/\n{3,}/g, '\n\n');
+  }
+
+  /* ---------- adapters: console state -> model ---------- */
+  function fromHandler(st) {
+    st = st || {}; const sc = st.scn || {};
+    const people = (st.npcs || []).map((n) => ({ id: n.id, name: n.name, notes: n.notes, rich: n.rich || null, appears: n.appears || [], role: 'NPC', fourPs: n.fourPs || null, meta: [['HP', n.noStats ? 'not printed' : n.hp + '/' + n.hpMax], ['Skill', n.skill != null ? n.skill + '%' : ''], ['Armor', n.armor], ['DEX', n.dex]] }))
+      .concat((st.agents || []).map((a) => ({ id: a.id, name: a.name, notes: a.notes, pc: true, role: ['Agent', a.profession, a.player && 'played by ' + a.player].filter(Boolean).join(' \u00b7 '), meta: [['HP', a.hp + '/' + a.hpMax], ['WP', a.wp + '/' + a.wpMax], ['SAN', a.san + '/' + a.sanMax]] })));
+    return { title: sc.title, notes: sc.notes || '', scenes: sc.scenes, parts: sc.parts, pages: sc.pages, clues: sc.clues, handouts: sc.handouts, people,
+      creatures: (sc.entities || []).map((e) => ({ id: e.id, name: e.name, notes: e.notes, rich: e.rich || null, san: e.sanSpec, attacks: e.attacks, powers: e.powers, meta: [['HP', e.hp], ['WP', e.wp], ['Armor', e.armor], ['Lethality', e.lethality ? e.lethality + '%' : '']] })),
+      locations: sc.locations, events: sc.events, clocks: sc.clocks, sans: sc.sanSources, gains: sc.sanGains, tomes: [], life: sc.life, investigations: sc.investigations };
+  }
+  function fromKeeper(st) {
+    st = st || {}; const sc = st.scenario || {}, my = st.mythos || {};
+    const entIds = new Set((my.entities || []).map((e) => e.id));
+    const people = (st.npcs || []).filter((n) => !(n.entityId && entIds.has(n.entityId))).map((n) => ({ id: n.id, name: n.name, notes: n.notes, rich: n.rich || null, appears: n.appears || [], role: 'NPC', fourPs: n.fourPs || null, meta: [['HP', n.hp + '/' + n.hpMax], ['DEX', n.dex], ['Armor', n.armor]] }))
+      .concat((st.investigators || []).map((i) => ({ id: i.id, name: i.name, notes: i.notes, pc: true, role: ['Investigator', i.occupation, i.player && 'played by ' + i.player].filter(Boolean).join(' · '), meta: [['HP', i.hp + '/' + i.hpMax], ['SAN', i.san], ['Luck', i.luck]] })));
+    return { title: sc.title, notes: sc.notes, scenes: sc.scenes, parts: sc.parts, pages: sc.pages, clues: sc.clues, handouts: st.handouts, people,
+      creatures: (my.entities || []).map((e) => ({ id: e.id, name: e.name, notes: e.notes, rich: e.rich || null, san: e.san, attacks: e.attacks, powers: e.powers, meta: [['HP', e.hp], ['DEX', e.dex], ['Armor', e.armor]] })),
+      locations: sc.locations, events: sc.events, clocks: st.clocks, sans: sc.sanSources, gains: sc.sanGains, tomes: my.tomes, life: sc.life, investigations: sc.investigations };
+  }
+
+  return { KINDS, KPLURAL, KSINGLE, KORDER, build, link, search, browse, group, tokens, extract, suggestLocations, sortEvents, whenKey, htmlToMd, aliasesFrom, personVariants, clueTitle, richText, fromHandler, fromKeeper };
+});
+
+
+
+};
+SRC.k = {};
+SRC.k.data = function (module, exports) {
+/* ==== data.js ==== */
+/* Keeper Console: static game data. Editable libraries seed from here. */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory();
+  else root.Data = factory();
+})(typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+
+  const STATS = ['STR', 'CON', 'SIZ', 'DEX', 'APP', 'INT', 'POW', 'EDU'];
+
+  // Base percentages from the Investigator's Handbook skill list. Dodge = half DEX and Language (Own) = EDU are computed.
+  const SKILLS = {
+    Accounting: 5, 'Animal Handling': 5, Anthropology: 1, Appraise: 5, Archaeology: 1, 'Art and Craft': 5, Artillery: 1, Astronomy: 1,
+    Biology: 1, Botany: 1, Charm: 15, Chemistry: 1, Climb: 20, 'Computer Use': 5, 'Credit Rating': 0, Cryptography: 1, 'Cthulhu Mythos': 0,
+    Demolitions: 1, Disguise: 5, Diving: 1, 'Drive Auto': 20, 'Electrical Repair': 10, Electronics: 1, Engineering: 1, 'Fast Talk': 5,
+    'Fighting (Axe)': 15, 'Fighting (Brawl)': 25, 'Fighting (Chainsaw)': 10, 'Fighting (Flail)': 10, 'Fighting (Garrote)': 15, 'Fighting (Spear)': 20,
+    'Fighting (Sword)': 20, 'Fighting (Whip)': 5, 'Fine Art': 5, 'Firearms (Bow)': 15, 'Firearms (Handgun)': 20, 'Firearms (Heavy Weapons)': 10,
+    'Firearms (Machine Gun)': 10, 'Firearms (Rifle/Shotgun)': 25, 'Firearms (Rifle)': 25, 'Firearms (Shotgun)': 25, 'Firearms (SMG)': 15,
+    'First Aid': 30, Forensics: 5, Forgery: 1, Geology: 1, History: 5, Hypnosis: 1, Intimidate: 15, Jump: 20, 'Language (Other)': 1,
+    Law: 5, 'Library Use': 20, Listen: 20, Locksmith: 1, Lore: 1, Mathematics: 10, 'Mechanical Repair': 10, Medicine: 1, Meteorology: 1,
+    'Natural World': 10, Navigate: 10, Occult: 5, 'Operate Heavy Machinery': 1, Persuade: 10, Pharmacy: 1, Photography: 5, Physics: 1, Pilot: 1,
+    Psychoanalysis: 1, Psychology: 10, 'Read Lips': 1, Ride: 5, Science: 1, 'Sleight of Hand': 10, 'Spot Hidden': 25, Stealth: 20,
+    Survival: 10, Swim: 20, Throw: 20, Track: 10, Zoology: 1,
+  };
+
+  // Weapons: skill name must match a SKILLS key. dmg uses the book's expression; db 'full' | 'half' | 'none' (firearms: none).
+  // rng = base range in yards (0 = touch). mal = malfunction number. mag = bullets. Source: Table XVII (pp. 401-405). Verify odd rows against the book.
+  const WEAPONS = [
+    { name: 'Fist, kick, head-butt', skill: 'Fighting (Brawl)', dmg: '1D3', db: 'full', impale: false, melee: true },
+    { name: 'Brass knuckles', skill: 'Fighting (Brawl)', dmg: '1D3+1', db: 'full', impale: false, melee: true },
+    { name: 'Blackjack / cosh', skill: 'Fighting (Brawl)', dmg: '1D8', db: 'full', impale: false, melee: true },
+    { name: 'Club, large (bat, poker)', skill: 'Fighting (Brawl)', dmg: '1D8', db: 'full', impale: false, melee: true },
+    { name: 'Club, small (nightstick)', skill: 'Fighting (Brawl)', dmg: '1D6', db: 'full', impale: false, melee: true },
+    { name: 'Knife, large (machete)', skill: 'Fighting (Brawl)', dmg: '1D8', db: 'full', impale: true, melee: true },
+    { name: 'Knife, medium', skill: 'Fighting (Brawl)', dmg: '1D4+2', db: 'full', impale: true, melee: true },
+    { name: 'Knife, small (switchblade)', skill: 'Fighting (Brawl)', dmg: '1D4', db: 'full', impale: true, melee: true },
+    { name: 'Hatchet / sickle', skill: 'Fighting (Axe)', dmg: '1D6+1', db: 'full', impale: true, melee: true },
+    { name: 'Sword, heavy (cavalry saber)', skill: 'Fighting (Sword)', dmg: '1D8+1', db: 'full', impale: true, melee: true },
+    { name: 'Sword, medium (rapier)', skill: 'Fighting (Sword)', dmg: '1D6+1', db: 'full', impale: true, melee: true },
+    { name: 'Spear', skill: 'Fighting (Spear)', dmg: '1D8+1', db: 'full', impale: true, melee: true },
+    { name: 'Chainsaw', skill: 'Fighting (Chainsaw)', dmg: '2D8', db: 'none', impale: true, melee: true },
+    { name: '.22 Short automatic', skill: 'Firearms (Handgun)', dmg: '1D6', rng: 10, mag: 6, mal: 100, multi: 3, impale: true },
+    { name: '.25 Derringer', skill: 'Firearms (Handgun)', dmg: '1D6', rng: 3, mag: 1, mal: 100, multi: 1, impale: true },
+    { name: '.32 / 7.65mm revolver', skill: 'Firearms (Handgun)', dmg: '1D8', rng: 15, mag: 6, mal: 100, multi: 3, impale: true },
+    { name: '.32 / 7.65mm automatic', skill: 'Firearms (Handgun)', dmg: '1D8', rng: 15, mag: 8, mal: 99, multi: 3, impale: true },
+    { name: '.357 Magnum revolver', skill: 'Firearms (Handgun)', dmg: '1D8+1D4', rng: 15, mag: 6, mal: 100, multi: 3, impale: true },
+    { name: '.38 / 9mm revolver', skill: 'Firearms (Handgun)', dmg: '1D10', rng: 15, mag: 6, mal: 100, multi: 3, impale: true },
+    { name: '.38 automatic', skill: 'Firearms (Handgun)', dmg: '1D10', rng: 15, mag: 8, mal: 99, multi: 3, impale: true },
+    { name: 'Luger P08', skill: 'Firearms (Handgun)', dmg: '1D10', rng: 15, mag: 8, mal: 99, multi: 3, impale: true },
+    { name: 'Glock 17 (9mm)', skill: 'Firearms (Handgun)', dmg: '1D10', rng: 15, mag: 17, mal: 98, multi: 3, impale: true },
+    { name: '.44 Magnum revolver', skill: 'Firearms (Handgun)', dmg: '1D10+1D4+2', rng: 15, mag: 6, mal: 100, multi: 3, impale: true },
+    { name: '.45 revolver', skill: 'Firearms (Handgun)', dmg: '1D10+2', rng: 15, mag: 6, mal: 100, multi: 3, impale: true },
+    { name: '.45 automatic', skill: 'Firearms (Handgun)', dmg: '1D10+2', rng: 15, mag: 7, mal: 100, multi: 3, impale: true },
+    { name: 'Desert Eagle', skill: 'Firearms (Handgun)', dmg: '1D10+1D6+3', rng: 15, mag: 7, mal: 94, multi: 3, impale: true },
+    { name: '.22 bolt-action rifle', skill: 'Firearms (Rifle)', dmg: '1D6+1', rng: 30, mag: 6, mal: 99, impale: true },
+    { name: '.30 lever-action carbine', skill: 'Firearms (Rifle)', dmg: '2D6', rng: 50, mag: 6, mal: 98, impale: true },
+    { name: '.30-06 bolt-action rifle', skill: 'Firearms (Rifle)', dmg: '2D6+4', rng: 110, mag: 5, mal: 100, impale: true },
+    { name: '.303 Lee-Enfield', skill: 'Firearms (Rifle)', dmg: '2D6+4', rng: 110, mag: 10, mal: 100, impale: true },
+    { name: 'Garand M1', skill: 'Firearms (Rifle)', dmg: '2D6+4', rng: 110, mag: 8, mal: 100, impale: true },
+    { name: 'AK-47', skill: 'Firearms (Rifle)', dmg: '2D6+1', rng: 100, mag: 30, mal: 100, auto: true, impale: true },
+    { name: 'M16A2 / M4', skill: 'Firearms (Rifle)', dmg: '2D6', rng: 110, mag: 30, mal: 97, auto: true, burst: 3, impale: true },
+    { name: 'Thompson SMG', skill: 'Firearms (SMG)', dmg: '1D10+2', rng: 20, mag: 30, mal: 96, auto: true, impale: true },
+    { name: 'Uzi / MP5 SMG', skill: 'Firearms (SMG)', dmg: '1D10', rng: 20, mag: 32, mal: 97, auto: true, impale: true },
+    { name: 'Gatling gun (Model 1882)', skill: 'Firearms (Machine Gun)', dmg: '2D6+4', rng: 100, mag: 200, mal: 96, auto: true, impale: true },
+    { name: '12-gauge shotgun, double-barrel', skill: 'Firearms (Shotgun)', dmg: '4D6', tiers: [{ upTo: 10, expr: '4D6' }, { upTo: 20, expr: '2D6' }, { upTo: 50, expr: '1D6' }], rng: 10, mag: 2, mal: 100, shotgun: true, impale: true },
+    { name: '12-gauge shotgun, pump', skill: 'Firearms (Shotgun)', dmg: '4D6', tiers: [{ upTo: 10, expr: '4D6' }, { upTo: 20, expr: '2D6' }, { upTo: 50, expr: '1D6' }], rng: 10, mag: 5, mal: 100, shotgun: true, impale: true },
+    { name: '12-gauge shotgun, sawed-off', skill: 'Firearms (Shotgun)', dmg: '4D6', tiers: [{ upTo: 5, expr: '4D6' }, { upTo: 10, expr: '1D6' }], rng: 5, mag: 2, mal: 100, shotgun: true, impale: true },
+  ];
+
+  // Armor examples (Keeper's Rulebook p.112). Armor does not reduce magical attacks, poison, drowning, etc.
+  const ARMOR = [
+    ['None', 0], ['Heavy leather jacket', 1], ['WWI helmet', 2], ['1" hardwood', 3], ['Present US helmet', 5],
+    ['Heavy Kevlar vest', 8], ['Military body armor', 12], ['1.5" bulletproof glass', 15], ['1" steel plate', 19], ['Large sandbag', 20],
+  ];
+
+  // Sample SAN losses (Keeper's Rulebook p.155).
+  const SAN_SAMPLES = [
+    ['Surprised to find a mangled animal carcass', '0/1D2'], ['Surprised to find a corpse or body part', '0/1D3'],
+    ['See a stream flow with blood', '0/1D4'], ['Find a horrifically mangled human corpse', '1/1D4+1'],
+    ['Awake trapped in a coffin', '0/1D6'], ['Witness a friend’s violent death', '0/1D6'], ['See a ghoul', '0/1D6'],
+    ['Meet someone you know to be dead', '1/1D6+1'], ['Undergo severe torture', '0/1D10'], ['See a corpse rise from its grave', '1/1D10'],
+    ['See a gigantic severed head fall from the sky', '2/2D10+1'], ['See Great Cthulhu', '1D10/1D100'],
+    ['Near-death in Pulp Cthulhu (survived at death’s door)', '0/1'],
+  ];
+
+  const BOUT_TEXT = {
+    'Amnesia': 'No memory of events since the last place of safety (real time: 1D10 rounds; summary: wakes somewhere unfamiliar with no memory of who they are).',
+    'Amnesia (no pulp talents)': 'Real time: forgets they are a hero and cannot use pulp talents for 1D10 rounds. Summary: wakes somewhere strange with no memory; talents return only in a crisis (Luck roll).',
+    'Psychosomatic disability': 'Psychosomatic blindness, deafness, or loss of a limb for 1D10 rounds.',
+    'Violence': 'Red mist: uncontrolled violence at surroundings, allies or foes (real time 1D10 rounds). In summary: a spree of violence the Keeper describes.',
+    'Rage': 'Red mist: uncontrolled violence at surroundings, allies or foes for 1D10 rounds.',
+    'Paranoia': 'Severe paranoia for 1D10 rounds: everyone is out to get them, they are being spied on, what they see is a trick.',
+    'Significant person': 'Mistakes someone present for their Significant Person and acts on that relationship for 1D10 rounds.',
+    'Significant people': 'Consult the backstory. For 1D10 hours or more they have tried to get close to that person and act on the relationship.',
+    'Faint': 'Faints. Recovers after 1D10 rounds.',
+    'Flee in panic': 'Gets as far away as possible by any means, even leaving the others behind. Travels 1D10 rounds (summary: far away, perhaps lost in wilderness).',
+    'Physical hysterics or emotional outburst': 'Incapacitated by laughing, crying, screaming, etc. for 1D10 rounds.',
+    'Phobia': 'Gains a new phobia (Table IX). Real time: imagines its source is present for 1D10 rounds. Summary: wakes 1D10 hours later having avoided it.',
+    'Mania': 'Gains a new mania (Table X). Real time: indulges it for 1D10 rounds. Summary: wakes 1D10 hours later after fully indulging it.',
+    'Robbed': 'Comes to 1D10 hours later robbed but unharmed. Luck roll to keep a Treasured Possession; everything else of value is gone.',
+    'Battered': 'Comes to 1D10 hours later; HP halved from before (no major wound). Not robbed.',
+    'Ideology/beliefs': 'Manifests an Ideology or Belief from the backstory in an extreme, crazed, demonstrative way.',
+    'Institutionalized': 'Wakes in a psychiatric ward or police cell; slowly recalls what led there.',
+    'Institutionalized or apprehended': 'Wakes in a high-security psychiatric ward or police cell; slowly recalls what led there.',
+    'Crazy plan': 'Pursues an irrational or ill-conceived plan for 1D10 rounds: it must help the enemy or raise danger for the hero or allies.',
+    'Gloat': 'Compelled to boast, gloat, or announce plans aloud for 1D10 rounds.',
+    'Relax': 'Convinced the threat is negligible; sits back, lights a cigar, toasts with a hip flask for 1D10 rounds.',
+    'Show off': 'Becomes an attention-seeking maniac for 1D10 rounds, prone to foolhardy acts.',
+    'Alter ego': 'Personality replaced by its mirror opposite for 1D10 rounds.',
+  };
+
+  const FUMBLE_IDEAS = [
+    'The plan works, but it costs something: time, an item, or attention from the wrong people.',
+    'Something breaks: the lock pick, the lens, the rope, the plank.',
+    'An ally is put in danger or inconvenienced by the attempt.',
+    'The investigator gets hurt (1D3 HP) and the goal is not achieved.',
+    'Noise or light: the wrong people now know where the investigators are.',
+    'A false conclusion: the investigator is confident, and wrong.',
+    'Combat: weapon drops, jams, or the blow lands on an ally (Keeper picks).',
+  ];
+
+  // Pulp Cthulhu talents (Tables 3-6, pp.23-26) and their Luck spends where they have one.
+  const PULP_TALENTS = {
+    Physical: [
+      ['Keen Vision', 'Bonus die on Spot Hidden.'], ['Quick Healer', 'Natural healing +3 HP per day.'], ['Night Vision', 'Darkness: Spot Hidden one step easier; no penalty die shooting in dark.'],
+      ['Endurance', 'Bonus die on CON rolls (including chase MOV).'], ['Power Lifter', 'Bonus die on STR rolls to lift.'], ['Iron Liver', 'Spend 5 Luck to avoid drink penalties.'],
+      ['Stout Constitution', 'Spend 10 Luck to halve poison/disease effects.'], ['Tough Guy', 'Spend 10 Luck to shrug off up to 5 HP of damage in a combat round.'],
+      ['Keen Hearing', 'Bonus die on Listen.'], ['Smooth Talker', 'Bonus die on Charm.'],
+    ],
+    Mental: [
+      ['Hardened', 'Ignores SAN loss from attacking humans, viewing horrific injuries, or the dead.'], ['Resilient', 'Spend Luck 1-for-1 to shrug off SAN loss.'],
+      ['Strong Willed', 'Bonus die on POW rolls.'], ['Quick Study', 'Halves time for reading tomes and books.'], ['Linguist', 'Bonus die on Language rolls.'],
+      ['Arcane Insight', 'Halves spell-learning time; bonus die on casting.'], ['Photographic Memory', 'Bonus die on Know rolls.'], ['Lore', 'A lore specialization skill.'],
+      ['Psychic Power', 'One psychic power.'], ['Sharp Witted', 'Bonus die on Intelligence (not Idea) rolls.'],
+    ],
+    Combat: [
+      ['Alert', 'Never surprised in combat.'], ['Heavy Hitter', 'Spend 10 Luck: extra damage die in melee.'], ['Fast Load', 'No penalty die for loading and firing in one round (one firearm type).'],
+      ['Nimble', 'Does not lose next action when diving for cover against firearms.'], ['Beady Eye', 'No penalty die aiming at small targets or firing into melee.'],
+      ['Outmaneuver', 'Counts as one Build higher for maneuvers.'], ['Rapid Attack', 'Spend 10 Luck: one extra melee attack in a round.'],
+      ['Fleet Footed', 'Spend 10 Luck: not “outnumbered” for one combat encounter.'], ['Quick Draw', 'Gets +50 DEX in the order without a readied firearm.'], ['Rapid Fire', 'No penalty die for multiple handgun shots.'],
+    ],
+    Miscellaneous: [
+      ['Scary', 'Intimidate one step easier or bonus die.'], ['Gadget', 'Starts with one weird-science gadget.'], ['Lucky', 'Regains an extra +1D10 Luck on Luck Recovery.'],
+      ['Mythos Knowledge', 'Starts with Cthulhu Mythos 10.'], ['Weird Science', 'May build and repair weird-science devices.'], ['Shadow', 'Stealth easier; two surprise attacks while unseen.'],
+      ['Handy', 'Repair and heavy-machinery rolls easier.'], ['Animal Companion', 'Faithful animal and bonus die on Animal Handling.'],
+      ['Master of Disguise', 'Spend 10 Luck: bonus die to Disguise/Acting.'], ['Resourceful', 'Spend 10 Luck to “find” a useful piece of equipment.'],
+    ],
+  };
+
+  // Pulp Cthulhu Table 12, Insane Talents (pp.77-78): name, boost, risk.
+  const INSANE_TALENTS = [
+    ['Insane strength', 'Bonus die on a STR roll', 'On failure: 1D3 + DB damage from torn muscle, or the thing breaks'],
+    ['Insane dexterity', 'Bonus die on a DEX roll', 'On failure: 1D4 damage or something breaks'],
+    ['Insane power', 'Bonus die on a POW roll', 'On failure: passes out, or the effect is dangerously greater'],
+    ['Insane constitution', 'CON roll to halve damage taken', 'On failure: full damage and incapacitated 1D3 rounds'],
+    ['Insane appearance', 'Bonus die on APP / Charm / Fast Talk for a scene', 'On failure: social disgrace'],
+    ['Insane recall', 'Bonus die on EDU/Know/recall rolls', 'On failure: lose 1 SAN and a bout of madness'],
+    ['Insane speed', 'Bonus die on chase CON roll; speed +1 (Extreme +2)', 'On failure: lose 1D3 rounds of movement'],
+    ['Insane driver', 'Bonus die on all Drive rolls for one chase', 'On failure: loses control'],
+    ['Insane language', 'Temporary grasp of a language (75%)', 'On failure: forgets native tongue 1D6 days'],
+    ['Insane accuracy', 'Bonus die on Firearms until a miss or empty', 'The first miss hits an ally or something valuable as an Extreme success'],
+    ['Insanely intimidating', 'Bonus die on Intimidate', 'On failure: rage or shame'],
+    ['Insanely hard to hit', 'Bonus die on Dodge for the combat scene', 'On a failed Dodge: takes damage as an Extreme success'],
+    ['Insane sense of direction', 'Keeper gives the way to a stated goal', 'Failed Luck roll: walks into a trap'],
+    ['Insane understanding', 'Ask the Keeper one specific plot question (once)', 'Talent is then lost'],
+    ['Insane vision', 'Bonus die on Spot Hidden; can see in the dark', 'On failure: blinded 1D10 rounds or delusions for an hour'],
+    ['Insane hearing', 'Bonus die on Listen', 'On failure: deaf 1D10 minutes or auditory delusions for an hour'],
+    ['Insane stealth', 'Bonus die on Stealth', 'On failure: breaks something, causes commotion'],
+    ['Insane brutality', 'Roll melee damage twice, take higher', 'Cannot stop until a killing blow or knocked out or Hard social roll'],
+    ['Insane skill augmentation', 'Augment one skill with Mythos power (Pulp p.78)', 'Sane use costs 1 SAN; a failed push costs at least 1D6 SAN'],
+    ['Insane skill augmentation', 'Augment one skill with Mythos power (Pulp p.78)', 'Sane use costs 1 SAN; a failed push costs at least 1D6 SAN'],
+  ];
+
+  return { STATS, SKILLS, WEAPONS, ARMOR, SAN_SAMPLES, BOUT_TEXT, FUMBLE_IDEAS, PULP_TALENTS, INSANE_TALENTS };
+});
+
+
+
+};
+SRC.k.importer = function (module, exports) {
+/* ==== importer.js ==== */
+/* Keeper Console: prep-notes importer. Pure function, no DOM.
+   Reads a markdown prep document written in the GM Prep style (see PREP_FORMAT) and returns structured items. */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory();
+  else root.Importer = factory();
+})(typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+  const ARROW = /\s*(?:→|->|—>|=>)\s*/;
+  const SAN_RE = /SAN(?:ity)?(?:\s*loss)?\s*[:\-]?\s*(\d+(?:D\d+)?(?:[+-]\d+)?\s*\/\s*\d+(?:D\d+)?(?:[+-]\d+)?)/i;
+  const CORE_RE = /\[\s*core\s*\]|★|\(\s*core\s*\)/i;
+  const TAGRE = /\[\s*(SOURCE|SRC|ADAPTATION|ADAPT|MY INVENTION|MINE|MAKRYAT TELL)\s*[,\u2014\u2013-]?\s*([^\]]*)\]\s*/gi;
+  const stripTags = (s, tally) => String(s).replace(TAGRE, (m, k, c) => { k = ({ SRC: 'SOURCE', ADAPT: 'ADAPTATION', MINE: 'MY INVENTION' })[k.toUpperCase()] || k; if (tally) tally[k.toUpperCase()] = (tally[k.toUpperCase()] || 0) + 1; c = c.trim().replace(/^[\u2014\u2013-]\s*/, ''); return !c || /^adapted$/i.test(c) ? '' : '(' + c + ') '; });
+  const ital = (s) => s.replace(/(^|\s)\*(?=\S)([^*]+?)(?<=\S)\*(?=\s|[.,;:!?)]|$)/g, '$1$2');
+  const clean = (s) => ital(String(s).replace(/\*\*/g, '')).replace(/\s+/g, ' ').trim();
+  const HR = /^\s*(?:---+|\*\*\*+|___+)\s*$/;
+  const PROFILE = /^\*\*([^*\n]{2,60})\*\*\s*[\u2014\u2013-]\s*\*([^*]+)\*\s*$/;
+  const HOOK = /^\s*\u{1F3AD}\s*\**\s*PC HOOK\s*(?:[\u2014\u2013-]\s*([^:*]*?))?\s*:\s*\**\s*(.*)$/u;
+  const SCENE_H = /^(?:scene\s*\d+[a-z]?\b|act\s*\d+|chapter\s*\d+)/i;
+  const GROUP_H = /^(part|act|chapter|book)\s+([ivx\d]+)\b/i;
+  const FLOW_H = /scene flow|aftermath|the trail|scenes?\b|chapter|acts?\b/i;
+  const LABEL = /^\*\*([A-Z][A-Z0-9 '\u2019&:\/-]{2,60})(?:\s*\(([^)]*)\))?\*\*(?:\s*\(([^)]*)\))?\s*$/;
+  const STATSTART = /^\*\*([A-Z][A-Z0-9 .'\u2019-]{2,50})\*\*[,.]?\s*(.*)$/;
+  const titleCase = (t) => t.toLowerCase().replace(/(^|[\s(\/-])([a-z])/g, (m, a, b) => a + b.toUpperCase()).replace(/\b(Of|The|And|To|In)\b(?!$)/g, (w, x, i) => i ? x.toLowerCase() : x);
+  const qual = (q) => { q = (q || '').trim(); const d = /\b(Hard|Extreme|Reg(?:ular)?)\b/i.exec(q); if (d) return { diff: /^reg/i.test(d[1]) ? 'regular' : d[1].toLowerCase(), pc: '' }; if (/^[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?$/.test(q) && !/^(both|all|any|opposed|normal)/i.test(q)) return { diff: 'regular', pc: q }; return { diff: 'regular', pc: '' }; };
+  function sanFrom(line) {
+    const m = SAN_RE.exec(line); if (m) return m[1].replace(/\s+/g, '');
+    if (!/\bSAN\b/i.test(line)) return '';
+    const f = /fail(?:ure|s)?\s*(?:costs?|=|:|is|\u2192)?\s*(\d+D\d+(?:[+-]\d+)?|\d+)\b/i.exec(line); if (!f) return '';
+    const sc = /(?:even\s+(?:a\s+)?success\s+costs?\s+(?:a\s+minimum\s+of\s+)?|success\s*(?:=|:|costs?)\s*)(\d+D\d+(?:[+-]\d+)?|\d+)/i.exec(line);
+    return (sc ? sc[1] : '0') + '/' + f[1];
+  }
+  function sanSentence(line) { const i = line.search(/\bSAN\b/i); const a = Math.max(line.lastIndexOf('. ', i) + 2, 0); let b = line.indexOf('. ', i); if (b < 0) b = line.length; return line.slice(a, b + 1).replace(/\.\.$/, '.').slice(0, 220).trim(); }
+  const stripCore = (s) => s.replace(CORE_RE, '').replace(/\s{2,}/g, ' ').trim();
+  const typeOf = (w) => { w = w.toLowerCase(); if (w === 'handout') return 'handout'; if (w === 'npc') return 'npc'; if (w === 'tome') return 'tome'; if (w === 'clock') return 'clock'; return 'entity'; };
+  const SECTION = /^(handouts?|npcs?|cast|entities|monsters|creatures|tomes|clocks?|normal life|life|everyday life)$/i;
+  function sectionKind(t) { t = t.toLowerCase(); if (/handout/.test(t)) return 'handout'; if (/npc|cast/.test(t)) return 'npc'; if (/entit|monster|creature/.test(t)) return 'entity'; if (/tome/.test(t)) return 'tome'; if (/clock/.test(t)) return 'clock'; return 'life'; }
+  function stat(body, re) { const m = re.exec(body); return m ? m[1] : null; }
+
+  function parsePrep(text, opts) {
+    opts = opts || {};
+    const skills = (opts.skills || []).slice().sort((a, b) => b.length - a.length);
+    const out = { title: '', scenes: [], clues: [], handouts: [], npcs: [], entities: [], tomes: [], clocks: [], life: [], sanSources: [], sanGains: [], warnings: [], stats: { hooks: 0, tags: {}, npcNoStats: 0, refs: 0 } };
+    const lines = String(text || '').replace(/\r/g, '').split('\n');
+    // scene heading level: the most common level among "Scene N" headings (fallback: 2)
+    const lv = {}; let inFence0 = false;
+    lines.forEach((l) => { if (/^\s*```/.test(l)) inFence0 = !inFence0; if (inFence0) return; const h = /^(#{1,6})\s+(.*?)\s*#*\s*$/.exec(l); if (h && SCENE_H.test(clean(h[2]))) lv[h[1].length] = (lv[h[1].length] || 0) + 1; });
+    const sceneLevel = +(Object.keys(lv).sort((a, b) => lv[b] - lv[a])[0] || 2);
+    const flowDoc = !Object.keys(lv).length && lines.some((l) => /^##\s+/.test(l) && FLOW_H.test(l) && /flow|aftermath|trail/i.test(l));
+    let glanceMode = false, tblMode = '', statScan = false, mode = 'pre', sect = null, cur = -1, block = null, lastClue = null, group = '', readAloud = false, fence = false;
+    const ALIAS = { occultism: 'Occult', strength: 'STR', constitution: 'CON', size: 'SIZ', dexterity: 'DEX', appearance: 'APP', intelligence: 'INT', idea: 'INT', power: 'POW', willpower: 'POW', education: 'EDU', know: 'EDU', library: 'Library Use', spot: 'Spot Hidden', search: 'Spot Hidden', 'first aid': 'First Aid', fighting: 'Fighting (Brawl)', brawl: 'Fighting (Brawl)', 'drive': 'Drive Auto', 'drive auto': 'Drive Auto', 'cthulhu mythos': 'Cthulhu Mythos', luck: 'Luck', psych: 'Psychology', intimidate: 'Intimidate', 'fast talk': 'Fast Talk', 'sleight of hand': 'Sleight of Hand' };
+    const wordAt = (low, k, i) => i >= 0 && !/[a-z]/.test(low[i - 1] || ' ') && !/[a-z]/.test(low[i + k.length] || ' ');
+    // earliest skill named in the text (ties: longest name)
+    const findSkill = (s) => {
+      const low = s.toLowerCase(); let best = null;
+      const consider = (k, val) => { const kl = k.toLowerCase(); let i = low.indexOf(kl); while (i >= 0 && !wordAt(low, kl, i)) i = low.indexOf(kl, i + 1); if (i >= 0 && (!best || i < best.i || (i === best.i && kl.length > best.len))) best = { i, len: kl.length, val }; };
+      skills.forEach((k) => consider(k, k)); Object.keys(ALIAS).forEach((a) => consider(a, ALIAS[a]));
+      return best ? best.val : '';
+    };
+    function flush() {
+      if (!block) return; const b = block; block = null; const body = ((b.stat && b.desc ? b.desc + '\n' : '') + b.lines.join('\n')).trim(); const name = clean(stripTags(b.name));
+      if (b.type === 'handout') { const IMG = /^\s*>?\s*!\[[^\]]*\]\(([^)]+)\)\s*$/; const images = []; const keep = b.lines.filter((l) => { const m = IMG.exec(l); if (m) { images.push(m[1].split(/[\\/]/).pop()); return false; } return true; }); out.handouts.push({ title: name, text: keep.map((l) => l.replace(/^\s*>\s?/, '')).join('\n').trim(), kind: 'note', images: images.map((f) => ({ file: f })) }); }
+      else if (b.type === 'npc' || b.type === 'entity') {
+        const hasHp = /\bHP\s*[:=]?\s*\d+/i.test(body);
+        const o = { name, hp: +(stat(body, /\bHP\s*[:=]?\s*(\d+)/i) || 10), dex: +(stat(body, /\bDEX\s*[:=]?\s*(\d+)/i) || 50), armor: +(stat(body, /\bArmou?r\s*[:=]?\s*(\d+)/i) || 0), noStats: b.type === 'npc' && !hasHp, notes: clean(stripTags(b.desc || '')) ? clean(stripTags(b.desc)) + '\n' + body.split('\n').map((l) => clean(stripTags(l))).filter(Boolean).join('\n') : body.split('\n').map((l) => clean(stripTags(l))).filter(Boolean).join('\n'), stats: hasHp };
+        const san = SAN_RE.exec(body); o.san = san ? san[1].replace(/\s+/g, '') : '';
+        const att = /Attacks?\s*[:=]\s*(.+)/i.exec(body); o.attacks = att ? att[1].trim() : ''; const pw = /(?:Powers?|Spells?)\s*[:=]\s*(.+)/i.exec(body); o.powers = pw ? pw[1].trim() : '';
+        if (b.type === 'entity') { if (!o.san) { o.san = '1/1D6'; out.warnings.push('Entity “' + name + '” has no SAN loss; defaulted to 1/1D6. Check it.'); } out.entities.push(o); } else { if (!hasHp) out.stats.npcNoStats++; out.npcs.push(o); }
+      } else if (b.type === 'tome') {
+        const gain = stat(body, /Mythos\s*\+?\s*(\d+)/i); const loss = stat(body, /SAN(?:\s*loss)?\s*[:\-]?\s*(\d+D\d+(?:[+-]\d+)?|\d+)/i); const sp = /Spells?\s*[:=]\s*(.+)/i.exec(body);
+        out.tomes.push({ name, gain: +(gain || 0), loss: loss || '1D4', spells: sp ? sp[1].trim() : '', notes: body });
+      } else if (b.type === 'clock') {
+        const m = /\((\d+)\)\s*$/.exec(name) || /(\d+)\s*(?:segments?|steps?|boxes)/i.exec(body); const nm = name.replace(/\s*\(\d+\)\s*$/, '');
+        out.clocks.push({ name: nm, segs: m ? Math.max(2, Math.min(12, +m[1])) : 6, note: body.replace(/(\d+)\s*(?:segments?|steps?|boxes)\.?/i, '').trim() });
+      }
+    }
+    function addScene(name, tag, extra) { out.scenes.push(Object.assign({ name, tag: tag || '', notes: [], state: 'todo' }, extra || {})); cur = out.scenes.length - 1; lastClue = null; readAloud = false; glanceMode = false; tblMode = ''; }
+    function pushClue(c) { out.clues.push(c); lastClue = c; }
+    function sceneLine(raw0) {
+      if (!raw0.trim() || HR.test(raw0)) return;
+      const sc = out.scenes[cur];
+      if (sc.ref) { sc.notes.push(stripTags(raw0, out.stats.tags).replace(/\*\*/g, '').replace(/\s+$/, '')); return; }
+      const raw = stripTags(raw0, out.stats.tags);
+      /* AT A GLANCE box, roll tables and Where-to-go-next tables */
+      if (/^\s*>/.test(raw)) {
+        const q = raw.replace(/^\s*>\s?/, '').trim();
+        if (/▶|AT A GLANCE/i.test(q.slice(0, 20))) { glanceMode = true; sc.glance = sc.glance || []; return; }
+        if (/^\u{1F4D6}/u.test(q)) { sc.notes.push('🔊 ' + clean(q.replace(/^\u{1F4D6}\uFE0F?\s*/u, ''))); return; }
+        if (glanceMode) { const g = clean(q.replace(/^[-*+]\s*/, '')); if (g) sc.glance.push(g); return; }
+      } else if (glanceMode) glanceMode = false;
+      if (/^\s*\|/.test(raw)) {
+        const cells = raw.trim().replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map((c) => c.replace(/\\\|/g, '|').trim());
+        if (cells.every((c) => /^:?-{2,}:?$/.test(c))) return;
+        const hj = cells.join(' ');
+        if (/🎲/u.test(hj)) { tblMode = 'roll'; return; }
+        if (/Go to/i.test(hj) && /When/i.test(hj)) { tblMode = 'next'; return; }
+        if (tblMode === 'roll') {
+          const rc = cells[0] || '', res = cells.slice(1).join(' | '); const d3 = /\b(Hard|Extreme)\b/i.exec(rc);
+          pushClue({ text: clean(rc) + (res ? ': ' + clean(res) : ''), skill: findSkill(rc), pc: '', core: false, san: sanFrom(res), diff: d3 ? d3[1].toLowerCase() : 'regular', scene: cur, alt: '', roll: clean(rc) }); return;
+        }
+        if (tblMode === 'next') { (sc.next = sc.next || []).push({ when: clean(cells[0] || ''), to: clean(cells.slice(1).join(' | ')) }); return; }
+      } else tblMode = '';
+      if (sc.tag === 'HOOKS') { const hb = /^\s*[-*+]\s+\*\*([^*:]+):?\*\*:?\s*(.+)$/.exec(raw); if (hb) { out.stats.hooks++; sc.notes.push('🎭 ' + clean(hb[1]) + ': ' + clean(hb[2])); return; } }
+      const hk = HOOK.exec(raw.trim());
+      if (hk) { const pc = clean((hk[1] || '').replace(/\(.*$/, '')); const tx = clean(hk[2]); out.stats.hooks++; sc.notes.push('🎭 ' + (pc || 'PC') + ': ' + tx); return; }
+      /* 🔍 clue lines and 🧠 Sanity lines */
+      const clueL = /^\u{1F50D}️?\s*(.*)$/u.exec(raw.trim());
+      if (clueL) { const ct = CORE_RE.test(clueL[1]); pushClue({ text: clean(stripCore(clueL[1])), skill: '', pc: '', core: ct, san: '', diff: 'regular', scene: cur, alt: '', roll: '' }); return; }
+      const sanL = /^\u{1F9E0}️?\s*(.*)$/u.exec(raw.trim());
+      if (sanL) {
+        const body = sanL[1]; const gm = /\*\*\+\s*(\d+(?:D\d+)?(?:[+-]\d+)?)\*\*\s*(?:SAN\b)?/i.exec(body);
+        if (gm) { out.sanGains.push({ inc: true, scene: sc.name, what: clean(body.replace(gm[0], ' ')) || 'Reward', effect: '+' + gm[1] + ' SAN', tag: '' }); return; }
+        const sm = /(\d+(?:D\d+)?(?:[+-]\d+)?)\s*\/\s*(\d+(?:D\d+)?(?:[+-]\d+)?)/.exec(body);
+        if (sm) {
+          const spec = sm[1] + '/' + sm[2]; const what = clean(body.replace(sm[0], '').replace(/^[\s*:—–-]+/, '')) || 'Sanity check';
+          pushClue({ text: 'SAN ' + spec + ': ' + what, skill: '', pc: '', core: false, san: spec, diff: 'regular', scene: cur, alt: '', roll: '' });
+          out.sanSources.push({ inc: true, n: String(out.sanSources.length + 1), scene: sc.name, what, who: '', spec, noRoll: false, notes: '', tag: '', entity: '' }); return;
+        }
+      }
+      const indent = /^\s+/.test(raw); const isB = /^\s*(?:[-*+]|\d+[.)])\s+/.test(raw); let line = raw.replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '').trim();
+      if (/^\*{0,2}read[- ]aloud/i.test(line)) { readAloud = true; sc.notes.push(clean(line)); return; }
+      const wholeItalic = /^\*(?!\*)[^]*\*$/.test(line) && !/^\*\*/.test(line);
+      if (readAloud && wholeItalic) { sc.notes.push('🔊 ' + clean(line)); return; }
+      if (!wholeItalic) readAloud = false;
+      const alt = /^(?:\*\*)?(?:if (?:they )?(?:fail(?:ed)?|miss(?:ed)?)|fail(?:s|ure)?|miss)(?:\*\*)?\s*[:\-–]\s*(.+)$/i.exec(line);
+      if (alt && lastClue) { lastClue.alt = clean(alt[1]); return; }
+      const core = CORE_RE.test(line); line = stripCore(line);
+      const sanSpec = sanFrom(line);
+      const mk = (o) => Object.assign({ text: '', skill: '', pc: '', core, san: sanSpec, diff: 'regular', scene: cur, alt: '', roll: '' }, o);
+      // trigger → roll → result
+      const t = /^\*\*(.+?)\*\*\s*(?:→|->|—>|=>)\s*(.+)$/.exec(line) || (isB ? /^(.{3,80}?)\s+(?:→|->|—>|=>)\s+(.+)$/.exec(line) : null);
+      if (t) {
+        const parts = t[2].split(ARROW).map((x) => x.trim()); const rollPart = parts.length > 1 ? parts[0] : ''; const result = parts.length > 1 ? parts.slice(1).join(' → ') : parts[0];
+        const skill = findSkill(rollPart || t[2]); const d = /\b(Hard|Extreme|Regular)\b/i.exec(rollPart);
+        pushClue(mk({ text: clean(t[1]) + (result ? ': ' + clean(result) : ''), skill, diff: d ? d[1].toLowerCase() : 'regular', roll: clean(rollPart) })); return;
+      }
+      // bullet led by a bold skill check:  - **Spot Hidden (Reg):** what they learn
+      const bl = isB ? /^\*\*([^*]{2,80}?)\*\*\s*[:\-–—]?\s*(.*)$/.exec(line) : null;
+      if (bl) {
+        const lead = bl[1].replace(/\s*:\s*$/, '').trim(); const sk = findSkill(lead);
+        if (sk && !/^\[/.test(lead)) {
+          const pm = /\(([^)]*)\)/.exec(lead); const q = qual(pm ? pm[1] : ''); const body = bl[2]; const d2 = /^(Hard|Extreme)\b/i.exec(body) || /\b(Hard|Extreme)\b/i.exec(lead.replace(/\(.*\)/, ''));
+          let tx = clean(body), alt2 = ''; const fm = /^(.*?)\s*\bFail(?:ure|s)?\s*[\u2014\u2013:-]\s*(.+)$/i.exec(tx); if (fm && fm[1]) { tx = fm[1].trim(); alt2 = fm[2].trim(); }
+          if (!tx) tx = clean(lead); else if (/^[a-z]/.test(tx)) tx = clean(lead.replace(/\s*\([^)]*\)/g, '')) + ': ' + tx;
+          pushClue(mk({ text: tx, alt: alt2, skill: sk, pc: q.pc, diff: d2 ? d2[1].toLowerCase() : q.diff, roll: clean(lead) })); return;
+        }
+      }
+      // Skill (PC or difficulty): reveal
+      const g = /^\*{0,2}([A-Za-z][A-Za-z .\/'-]{1,32}?)\*{0,2}\s*\(([A-Za-z][A-Za-z ]*)\)\s*[:\-–]\s*(.+)$/.exec(line);
+      if (g && findSkill(g[1])) { const q = qual(g[2]); pushClue(mk({ text: clean(g[3]), skill: findSkill(g[1]), pc: q.pc, diff: q.diff })); return; }
+      const g2 = /^\*{0,2}([A-Za-z][A-Za-z .\/'-]{1,30}?)\*{0,2}\s*[:\-–]\s*(.+)$/.exec(line);
+      if (isB && g2 && findSkill(g2[1]) && findSkill(g2[1]).toLowerCase() === g2[1].trim().toLowerCase()) { pushClue(mk({ text: clean(g2[2]), skill: findSkill(g2[1]) })); return; }
+      if (sanSpec) pushClue(mk({ text: isB && line.length < 160 ? clean(line) : (/^\W*SAN\b/i.test(sanSentence(line)) ? '' : 'SAN: ') + clean(sanSentence(line).replace(/^\*+|\*+$/g, '').replace(/\*\(.*$/, '')), core: false }));
+      sc.notes.push((isB ? (indent ? '  - ' : '- ') : '') + clean(line));
+    }
+    lines.forEach((raw) => {
+      if (/^\s*```/.test(raw)) { fence = !fence; if (cur >= 0 && out.scenes[cur].ref) out.scenes[cur].notes.push(raw.trim().replace(/```\w*/, '') ? raw : ''); return; }
+      if (fence) { if (cur >= 0) out.scenes[cur].notes.push(raw); return; }
+      const h = /^(#{1,6})\s+(.*?)\s*#*\s*$/.exec(raw);
+      if (h) {
+        const level = h[1].length; const title = stripTags(h[2], out.stats.tags); flush(); lastClue = null;
+        if (level === 1 && !out.title) { out.title = clean(title); mode = 'pre'; return; }
+        const typed = /^(handout|npc|entity|monster|creature|tome|clock)s?\s*[:\-–]\s*(.+)$/i.exec(title);
+        if (typed) { block = { type: typeOf(typed[1]), name: typed[2], lines: [] }; return; }
+        if (SECTION.test(title.trim())) { sect = sectionKind(title.trim()); mode = sect === 'life' ? 'life' : 'section'; return; }
+        if (mode === 'section' && level >= 3) { block = { type: sect, name: title, lines: [] }; return; }
+        const plain = clean(title);
+        if (flowDoc && level === 2) {
+          if (/flow|aftermath|trail/i.test(plain)) { group = plain.replace(/^scene flow:\s*/i, '').toUpperCase().slice(0, 28); mode = 'flow'; cur = -1; return; }
+          addScene(plain, 'REF', { ref: true }); out.stats.refs++; mode = 'ref'; statScan = /stat blocks?|stats\b/i.test(plain); return;
+        }
+        if (level <= sceneLevel && !(level < sceneLevel && GROUP_H.test(plain))) {
+          if (level < sceneLevel && level > 1 || (level <= sceneLevel && sceneLevel > 2 && !SCENE_H.test(plain) && level < sceneLevel)) { addScene(plain, 'REF', { ref: true }); out.stats.refs++; mode = 'ref'; return; }
+          let name = plain; let state = 'todo';
+          if (/\(already run\)|already resolved/i.test(name)) state = 'done';
+          if (/you are here|start here/i.test(name)) state = 'now';
+          name = name.replace(/\s*(?:[—–-]\s*)?(?:YOU ARE HERE|◄?\s*START HERE)\s*/i, ' ').replace(/\s*\((?:already run|already resolved[^)]*)\)\s*/i, ' ').replace(/^scene\s*[:\-–]\s*/i, '').replace(/\s*\([^)]*\)\s*$/, (m) => /^\s*\((new|updated|revised|added)\b/i.test(m) ? '' : m).trim();
+          const tag = /\[([A-Z0-9 _-]{2,30})\]/.exec(name); name = name.replace(/\s*\[[A-Z0-9 _-]{2,30}\]/, '').trim();
+          addScene(name, tag ? tag[1] : group, { state }); mode = 'scene'; return;
+        }
+        if (level < sceneLevel && GROUP_H.test(plain)) { const gm = GROUP_H.exec(plain); group = (gm[1] + ' ' + gm[2]).toUpperCase(); mode = 'group'; return; }
+        if (/compendium|profiles|dramatis|guest list|cast of/i.test(plain)) { mode = 'cast'; return; }
+        if (cur >= 0 && (mode === 'scene' || mode === 'cast' || mode === 'ref')) { out.scenes[cur].notes.push(out.scenes[cur].ref ? '## ' + plain : clean(title) + ':'); if (mode === 'cast') mode = 'scene'; } return;
+      }
+      if (mode === 'pre') { if (!raw.trim() || HR.test(raw)) return; if (cur < 0) { addScene('Preface', 'REF', { ref: true }); out.stats.refs++; } mode = 'ref'; }
+      if (mode === 'flow') {
+        const lb = LABEL.exec(raw.trim());
+        if (lb) { const nm = titleCase(lb[1].trim()); addScene(nm, /^pc hooks/i.test(nm) ? 'HOOKS' : group, { state: 'todo' }); const par = lb[2] || lb[3]; if (par) out.scenes[cur].notes.push('(' + clean(par) + ')'); return; }
+      }
+      if (mode === 'ref' && statScan) {
+        const st = STATSTART.exec(raw.trim());
+        if (st && /\b(STR|HP|DEX)\s*\d/.test(raw)) { flush(); block = { type: 'npc', name: titleCase(st[1].trim()), desc: st[2], lines: [], stat: true }; out.scenes[cur].notes.push(raw.replace(/\*\*/g, '')); return; }
+        if (block && block.stat) block.lines.push(raw);
+      }
+      if (mode === 'scene' || mode === 'cast') {
+        const prof = PROFILE.exec(raw.trim());
+        if (prof && !/^lot\s*\d/i.test(prof[1])) { flush(); block = { type: 'npc', name: prof[1], desc: prof[2], lines: [], profile: true }; return; }
+        if (block && block.profile && (HR.test(raw) || /^\*\*(?:where to go next|loose thread)/i.test(raw.trim()) || /^\s*\u{1F3AD}/u.test(raw))) { flush(); }
+      }
+      if (block && !block.stat) { block.lines.push(raw); return; }
+      if (mode === 'life') { const m = /^\s*(?:[-*+]|\d+[.)])\s+(.+)$/.exec(raw); if (m) out.life.push(clean(m[1])); return; }
+      if ((mode === 'scene' || mode === 'cast' || mode === 'ref' || mode === 'flow') && cur >= 0) sceneLine(raw);
+    });
+    flush();
+    out.scenes.forEach((s) => { s.notes = s.notes.join('\n').replace(/\n{3,}/g, '\n\n').trim(); });
+    if (out.stats.npcNoStats) out.warnings.push(out.stats.npcNoStats + ' NPC(s) have no HP line; they are marked NO STATS PRINTED and get placeholder HP 10 / DEX 50 until you edit them.');
+    if (!out.scenes.length && !out.handouts.length && !out.npcs.length && !out.entities.length) out.warnings.push('Nothing recognisable found. Use “## Scene name” headings for scenes.');
+    return out;
+  }
+  const PREP_FORMAT = '## Scene name [TAG]\n- **Trigger** → Skill (Hard) → what they learn [CORE]\n- Occultism (Frances): reveal tied to one PC\n  - If they miss: fallback\n- SAN 1/1D6 on seeing it\n### Handout: Title\n> player-safe text\n### NPC: Name\nHP 10, DEX 50, Armor 0. Attacks: ...\n### Entity: Name\nHP 20, DEX 60, SAN 1/1D8\n### Tome: Name\nMythos +4, SAN 1D4, Spells: ...\n### Clock: Name (6)\n## Normal life\n- Frances: sister visits Friday';
+  return { parsePrep, PREP_FORMAT };
+});
+
+
+
+};
+SRC.k.wiki = function (module, exports) {
+/* ==== wiki.js ==== */
+/* Scenario wiki core. Shared by the Handler Console and the Keeper Console. Pure functions, no DOM.
+   Turns a console's scenario state into a searchable, cross-linked set of entries
+   (scenes, people, locations, creatures, clues, events, handouts, clocks, SAN sources, tomes, reference),
+   and reads Location / Event blocks out of prep documents. */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory();
+  else root.Wiki = factory();
+})(typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+
+  /* ---------- kinds ---------- */
+  const KINDS = [
+    ['overview', 'Overview', 'Overview'], ['scene', 'Scenes', 'Scene'], ['investigation', 'Investigations', 'Investigation'], ['part', 'Parts', 'Part'], ['person', 'People', 'Person'], ['location', 'Locations', 'Location'],
+    ['creature', 'Creatures', 'Creature'], ['clue', 'Clues', 'Clue'], ['event', 'Events', 'Event'],
+    ['handout', 'Handouts', 'Handout'], ['clock', 'Clocks', 'Clock'], ['san', 'SAN sources', 'SAN source'],
+    ['tome', 'Tomes', 'Tome'], ['ref', 'Reference', 'Reference'],
+  ];
+  const KORDER = {}, KPLURAL = {}, KSINGLE = {};
+  KINDS.forEach((k, i) => { KORDER[k[0]] = i; KPLURAL[k[0]] = k[1]; KSINGLE[k[0]] = k[2]; });
+
+  const s = (v) => (v == null ? '' : String(v));
+  const uniq = (a) => { const seen = new Set(), out = []; a.forEach((x) => { const k = s(x).trim(); if (k && !seen.has(k.toLowerCase())) { seen.add(k.toLowerCase()); out.push(k); } }); return out; };
+  const lc = (x) => s(x).toLowerCase();
+  const reEsc = (x) => s(x).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+  /* ---------- text helpers ---------- */
+  const ALIAS_LINE = /^[ \t]*(?:[-*+][ \t]+)?\**(?:aliases?|aka|a\.k\.a\.|also known as)\**[ \t]*[:\-–][ \t]*(.+)$/gim;
+  function aliasesFrom(text) {
+    const out = []; let m; ALIAS_LINE.lastIndex = 0;
+    while ((m = ALIAS_LINE.exec(s(text)))) m[1].replace(/\*\*/g, '').split(/[,;]|\s\/\s/).forEach((p) => { const t = p.trim().replace(/^["“']|["”']$/g, ''); if (t) out.push(t); });
+    return out;
+  }
+  const HONOR = /^(?:dr|mr|mrs|ms|miss|prof|professor|sir|lady|lord|rev|reverend|father|sister|brother|capt|captain|col|colonel|gen|general|maj|major|lt|lieutenant|sgt|sergeant|det|detective|officer|special agent|agent|sheriff|deputy|judge|mayor|doctor|inspector|chief|commissioner|madame|monsieur|senator|governor)\.?\s+/i;
+  function personVariants(name) {
+    let base = s(name).replace(/["“][^"”]*["”]/g, ' ').replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
+    let guard = 0; while (HONOR.test(base) && guard++ < 3) base = base.replace(HONOR, '');
+    const parts = base.split(' ').filter(Boolean); const v = [];
+    if (base && base !== name) v.push(base);
+    if (parts.length >= 2) {
+      const last = parts[parts.length - 1].replace(/[.,]$/, ''), first = parts[0];
+      if (/^(jr|sr|ii|iii|iv)$/i.test(last)) { if (parts.length >= 3) v.push(parts[parts.length - 2]); } else if (last.length >= 4) v.push(last);
+      if (first.length >= 3 && /^[A-Z]/.test(first)) v.push(first);
+    }
+    return v;
+  }
+  const GENERIC = new Set(('the and for with from that this they them then when where what will would should could about after before into over under there their here have has had was were are not but you your our his her its out one two three four five six seven eight nine ten ' +
+    'scene scenes notes note clue clues event events night day days morning evening afternoon today tomorrow first second third last next other another each some all any none both ' +
+    'house office room door street road town city village park bar hall station hotel church shop store market school hospital lab farm barn field woods forest river lake hill home yard garden basement attic cellar kitchen office ' +
+    'man woman men women boy girl child people someone anyone everyone nobody police agent agents investigator investigators handler keeper player players').split(/\s+/));
+
+  /* Rich page content (parts, overview) is a list of items: {k:'list'|'ra'|'rolls'|'clue'|'warn'|'hook'|'note'|'text'|'table'|'next'|'san'|'code', ...}. This flattens it to text for search and links. */
+  const plainMd = (x) => s(x).replace(/\*\*/g, '').replace(/(^|\s)\*(?=\S)([^*]+?)(?<=\S)\*/g, '$1$2');
+  function richText(items) {
+    const out = [];
+    (items || []).forEach((it) => {
+      if (!it) return;
+      if (it.k === 'list') (it.items || []).forEach((x) => out.push(plainMd(x)));
+      else if (it.k === 'clock') out.push(plainMd(it.name) + ': ' + plainMd(it.text));
+      else if (it.k === 'h') out.push(plainMd(it.text));
+      else if (it.k === 'ra' || it.k === 'note') (it.lines || []).forEach((x) => out.push(plainMd(x)));
+      else if (it.k === 'rolls') (it.rows || []).forEach((r) => out.push(plainMd(r.roll) + ' → ' + plainMd(r.result)));
+      else if (it.k === 'table') (it.rows || []).forEach((r) => out.push(r.map(plainMd).join(' | ')));
+      else if (it.k === 'next') (it.rows || []).forEach((r) => out.push(plainMd(r.when) + ' → ' + plainMd(r.to)));
+      else if (it.k === 'clue') { out.push(plainMd(it.title)); (it.lines || []).forEach((x) => out.push(plainMd(x))); }
+      else if (it.k === 'warn' || it.k === 'hook') { out.push(plainMd(it.text)); (it.lines || []).forEach((x) => out.push(plainMd(x))); }
+      else if (it.text) out.push(plainMd(it.text));
+    });
+    return out.join('\n');
+  }
+
+  /* ---------- model -> entries ---------- */
+  function clueTitle(text, skill) {
+    let t = s(text).replace(/\s+/g, ' ').trim(); const i = t.indexOf(': ');
+    if (i > 3 && i <= 70) { const head = t.slice(0, i), tail = t.slice(i + 2).trim(); t = (skill && lc(head).startsWith(lc(skill)) && tail) ? tail : head; }
+    if (t.length > 70) t = t.slice(0, 67).replace(/\s+\S*$/, '') + '…';
+    return t;
+  }
+  const metaVals = (m) => (m || []).map((p) => s(p[1])).join(' ');
+
+  /* A model is: { title, notes, scenes, clues, handouts, people, creatures, locations, events, clocks, sans, gains, tomes, life }.
+     See fromHandler and fromKeeper below for how each console fills it in. */
+  function build(model) {
+    model = model || {}; const entries = [], byId = {};
+    const add = (e) => { e.aliases = uniq((e.aliases || []).concat(aliasesFrom(e.text))); e.text = s(e.text); e.meta = (e.meta || []).filter((p) => s(p[1]) !== ''); byId[e.id] = e; entries.push(e); return e; };
+
+    (model.scenes || []).forEach((sc, i) => add({ id: 'scene:' + sc.id, kind: sc.ref ? 'ref' : 'scene', title: s(sc.name) || '(untitled)', text: s(sc.notes), sub: s(sc.tag), tag: s(sc.tag), state: sc.state || 'todo', src: { t: 'scene', id: sc.id }, order: i }));
+    const sceneBy = (id) => (id ? byId['scene:' + id] : null);
+    (model.scenes || []).forEach((sc) => {
+      const e = byId['scene:' + sc.id]; if (!e) return;
+      e.glance = sc.glance || []; e.next = sc.next || []; e.here = sc.state === 'now'; e.ties = sc.ties || [];
+      const sh = /^scene\s*([0-9]+[a-z]?)\s*:/i.exec(s(sc.name)); if (sh) e.aliases.push('Scene ' + sh[1]);
+      e.baseText = e.text;
+      if (e.glance.length) e.text = [e.text, e.glance.map(plainMd).join('\n')].filter(Boolean).join('\n\n');
+    });
+    (model.investigations || []).forEach((v, i) => add({ id: 'investigation:' + v.id, kind: 'investigation', title: s(v.name), text: richText(v.items || v.rich), rich: v.items || v.rich || [], src: { t: 'investigation', id: v.id }, order: i, ties: v.ties || [] }));
+    (model.pages || []).forEach((pg, i) => add({ id: 'page:' + pg.id, kind: pg.kind === 'overview' ? 'overview' : 'ref', title: s(pg.title), text: richText(pg.items), rich: pg.items || [], order: i, src: { t: 'page', id: pg.id } }));
+    (model.parts || []).forEach((p, i) => { const sc = sceneBy(p.scene); add({ id: 'part:' + p.id, kind: 'part', title: s(p.name), text: richText(p.items), rich: p.items || [], sub: sc ? sc.title : '', sceneId: sc ? sc.id : '', prov: s(p.prov), here: !!p.here, src: { t: 'part', id: p.id }, order: i, meta: [['Source', p.prov]] }); });
+
+    const creatureNames = new Set((model.creatures || []).map((c) => lc(c.name)));
+    (model.people || []).forEach((p, i) => {
+      if (!p.pc && creatureNames.has(lc(p.name))) return;
+      add({ id: 'person:' + p.id, kind: 'person', title: s(p.name) || '(unnamed)', text: p.rich ? richText(p.rich) : s(p.notes), rich: p.rich || null, sub: s(p.role), aliases: p.aliases || [], meta: p.meta || [], pc: !!p.pc, src: { t: p.pc ? 'pc' : 'npc', id: p.id }, order: i });
+    });
+    (model.creatures || []).forEach((c, i) => add({ id: 'creature:' + c.id, kind: 'creature', title: s(c.name), text: c.rich ? richText(c.rich) : [s(c.notes), c.attacks && 'Attacks: ' + c.attacks, c.powers && 'Powers: ' + c.powers].filter(Boolean).join('\n'), rich: c.rich || null, sub: c.san ? 'SAN ' + c.san : '', meta: c.meta || [], san: s(c.san), src: { t: 'creature', id: c.id }, order: i }));
+    (model.people || []).forEach((p) => { const e = byId['person:' + p.id]; if (e) e.appears = (p.appears || []).map((id) => 'scene:' + id).filter((id) => byId[id]); });
+    (model.locations || []).forEach((l, i) => add({ id: 'location:' + l.id, kind: 'location', title: s(l.name), text: l.rich ? richText(l.rich) : s(l.notes), rich: l.rich || null, parentId: l.parent ? 'location:' + l.parent : '', aliases: l.aliases || [], src: { t: 'location', id: l.id }, partId: l.part ? 'part:' + l.part : '', order: i, editable: true }));
+    (model.events || []).forEach((ev, i) => add({ id: 'event:' + ev.id, kind: 'event', title: s(ev.name), text: ev.rich ? richText(ev.rich) : s(ev.notes), rich: ev.rich || null, ties: ev.ties || [], sub: s(ev.when), when: s(ev.when), meta: [['When', ev.when], ['Triggered by', ev.trigger]], aliases: ev.aliases || [], src: { t: 'event', id: ev.id }, order: i, editable: true }));
+    (model.handouts || []).forEach((h, i) => add({ id: 'handout:' + h.id, kind: 'handout', title: s(h.title), text: s(h.text), sub: s(h.kind), src: { t: 'handout', id: h.id }, order: i }));
+    (model.tomes || []).forEach((t, i) => add({ id: 'tome:' + t.id, kind: 'tome', title: s(t.name), text: [s(t.notes), t.spells && 'Spells: ' + t.spells].filter(Boolean).join('\n'), meta: [['Mythos', t.gain != null ? '+' + t.gain : ''], ['SAN loss', t.loss]], src: { t: 'tome', id: t.id }, order: i }));
+    (model.clocks || []).forEach((c, i) => add({ id: 'clock:' + c.id, kind: 'clock', title: s(c.name), text: s(c.note), sub: c.filled + '/' + c.segs, meta: [['Filled', c.filled + ' of ' + c.segs]], src: { t: 'clock', id: c.id }, order: i }));
+    (model.clues || []).forEach((c, i) => {
+      const sc = sceneBy(c.scene);
+      add({ id: 'clue:' + c.id, kind: 'clue', title: clueTitle(c.text, c.skill), text: [s(c.text), c.alt && 'If they miss: ' + c.alt].filter(Boolean).join('\n'), sub: s(c.skill), core: !!c.core, found: !!c.found, skill: s(c.skill), mod: c.mod || 0, pc: s(c.pc), san: s(c.san), alt: s(c.alt), sceneId: sc ? sc.id : '', partId: c.part ? 'part:' + c.part : '',
+        meta: [['Skill', c.skill && c.skill + (c.mod ? ' ' + (c.mod > 0 ? '+' : '') + c.mod + '%' : '') + (c.diff && c.diff !== 'regular' ? ' (' + c.diff + ')' : '')], ['For', c.pc], ['SAN', c.san], ['Core', c.core ? 'yes' : '']], src: { t: 'clue', id: c.id }, order: i });
+    });
+    const scenesByName = {}, plain = entries.filter((e) => e.kind === 'scene');
+    plain.forEach((e) => { scenesByName[lc(e.title)] = e; });
+    const sceneFromLabel = (lab) => { const t = lc(lab).trim(); if (!t) return null; if (scenesByName[t]) return scenesByName[t]; const n = /^(?:scene\s*)?(\d+)\b/.exec(t); if (n && plain[+n[1] - 1]) return plain[+n[1] - 1]; return plain.find((e) => lc(e.title).includes(t) || t.includes(lc(e.title))) || null; };
+    (model.sans || []).forEach((x, i) => {
+      const sc = sceneFromLabel(x.scene);
+      add({ id: 'san:' + x.id, kind: 'san', title: s(x.what), text: [s(x.notes), x.who && 'Who rolls: ' + x.who].filter(Boolean).join('\n'), sub: s(x.spec), sceneId: sc ? sc.id : '', entityName: s(x.entity), meta: [['SAN loss', x.noRoll ? 'lose ' + s(x.spec).split('/')[0] + ', no roll' : x.spec], ['Scene', x.scene]], src: { t: 'san', id: x.id }, order: i });
+    });
+
+    /* REACTIONS: approach → response ; approach → response (a line on a person's notes) becomes a table */
+    entries.forEach((e) => {
+      if (e.kind !== 'person' && e.kind !== 'creature') return;
+      const m = /^[ \t]*(?:[-*+]\s*)?\**REACTIONS?\**\s*[:\-–]\s*(.+)$/im.exec(e.text); if (!m) return;
+      const rows = m[1].split(/\s*;\s*/).map((p) => { const q = p.split(/\s*(?:→|->|=>|—>)\s*/); return q.length > 1 ? { how: q[0].trim(), resp: q.slice(1).join(' → ').trim() } : null; }).filter(Boolean);
+      if (!rows.length) return;
+      e.reactions = rows; e.text = e.text.replace(m[0], '').replace(/\n{3,}/g, '\n\n').trim();
+    });
+    entries.forEach((e) => { e.tl = lc(e.title); e.al = lc(e.aliases.join(' | ')); e.hay = lc(e.title + ' | ' + e.aliases.join(' | ') + ' | ' + e.sub + ' | ' + e.text + ' | ' + metaVals(e.meta)); });
+
+    /* needles for auto-linking */
+    const LINKABLE = { scene: 1, investigation: 1, person: 1, location: 1, creature: 1, handout: 1, clock: 1, event: 1, tome: 1 };
+    const cand = new Map(); // needle(lower) -> Map(entryId -> isTitle)
+    const put = (n, e, isTitle) => { const k = lc(n).trim(); if (!k) return; if (!cand.has(k)) cand.set(k, new Map()); const m = cand.get(k); m.set(e.id, (m.get(e.id) || false) || isTitle); };
+    entries.forEach((e) => {
+      if (!LINKABLE[e.kind]) return;
+      const one = (n, isTitle, min) => { const t = s(n).trim(); if (t.length < min) return; if (!isTitle && !/\s/.test(t) && GENERIC.has(lc(t))) return; put(t, e, isTitle); };
+      if (e.kind === 'scene') one(e.title, true, 5);
+      else one(e.title, true, 3);
+      e.aliases.forEach((a) => one(a, false, 3));
+      if (e.kind === 'person') personVariants(e.title).forEach((v) => one(v, false, 3));
+    });
+    const needleMap = {};
+    cand.forEach((owners, k) => {
+      if (owners.size === 1) { needleMap[k] = owners.keys().next().value; return; }
+      const titled = Array.from(owners.entries()).filter((p) => p[1]).map((p) => p[0]);
+      if (titled.length === 1) needleMap[k] = titled[0];
+    });
+    const keys = Object.keys(needleMap).sort((a, b) => b.length - a.length);
+    const re = keys.length ? new RegExp('(?<![\\p{L}\\p{N}_])(?:' + keys.map(reEsc).join('|') + ')(?![\\p{L}\\p{N}_])', 'giu') : null;
+
+    const out = {}, inn = {}, clues = {};
+    entries.forEach((e) => { out[e.id] = new Set(); inn[e.id] = new Set(); });
+    const link = (a, b) => { if (a !== b && out[a] && out[b]) { out[a].add(b); inn[b].add(a); } };
+    entries.forEach((e) => {
+      if (re) { re.lastIndex = 0; let m; const text = e.text; while ((m = re.exec(text))) { const id = needleMap[lc(m[0])]; if (id) link(e.id, id); if (m.index === re.lastIndex) re.lastIndex++; } }
+      if ((e.kind === 'clue' || e.kind === 'san') && e.sceneId) { link(e.id, e.sceneId); link(e.sceneId, e.id); if (e.kind === 'clue') (clues[e.sceneId] = clues[e.sceneId] || []).push(e.id); }
+      if (e.kind === 'clue' && e.pc) { const pe = entries.find((p) => p.kind === 'person' && p.pc && (lc(p.title).split(/\s+/).includes(lc(e.pc)) || lc(p.title) === lc(e.pc))); if (pe) link(e.id, pe.id); }
+      if (e.kind === 'san' && e.entityName) { const ce = entries.find((p) => p.kind === 'creature' && lc(p.title) === lc(e.entityName)); if (ce) link(e.id, ce.id); }
+    });
+    entries.forEach((e) => {
+      if (e.kind === 'part' && e.sceneId) { link(e.id, e.sceneId); link(e.sceneId, e.id); }
+      if (e.parentId && byId[e.parentId]) { link(e.id, e.parentId); link(e.parentId, e.id); e.sub = byId[e.parentId].title; }
+      if (e.partId && byId[e.partId]) { link(e.id, e.partId); link(e.partId, e.id); }
+      if (e.appears) e.appears.forEach((id) => { link(e.id, id); link(id, e.id); });
+      e.tieIds = []; const tl = e.ties || []; const hit = (nm) => entries.find((x) => x.id !== e.id && x.kind !== 'part' && x.kind !== 'clue' && x.kind !== 'san' && lc(x.title) === lc(nm));
+      for (let a = 0; a < tl.length; a++) { let o = hit(tl[a]), used = 1; for (let z = tl.length; z > a + 1 && !o; z--) { const cand = hit(tl.slice(a, z).join(', ')); if (cand) { o = cand; used = z - a; } } if (o) { e.tieIds.push(o.id); link(e.id, o.id); link(o.id, e.id); a += used - 1; } }
+    });
+    const partsOf = {}; entries.forEach((e) => { if (e.kind === 'part' && e.sceneId) (partsOf[e.sceneId] = partsOf[e.sceneId] || []).push(e.id); });
+    const sorter = (a, b) => { const ea = byId[a], eb = byId[b]; return (KORDER[ea.kind] - KORDER[eb.kind]) || ((ea.order || 0) - (eb.order || 0)) || ea.tl.localeCompare(eb.tl); };
+    const arr = (m) => { const o = {}; Object.keys(m).forEach((k) => { o[k] = Array.from(m[k]).sort(sorter); }); return o; };
+    const counts = {}; entries.forEach((e) => { counts[e.kind] = (counts[e.kind] || 0) + 1; });
+    return { entries, byId, out: arr(out), inn: arr(inn), clues, parts: partsOf, counts, needleMap, re, title: s(model.title), notes: s(model.notes), life: model.life || [], gains: model.gains || [] };
+  }
+
+  /* Text split into plain and link segments, for rendering clickable names. */
+  function link(index, text, selfId) {
+    text = s(text); const segs = []; const re = index && index.re; if (!re) return [{ s: text }];
+    re.lastIndex = 0; let last = 0, m;
+    while ((m = re.exec(text))) {
+      const id = index.needleMap[lc(m[0])];
+      if (m.index === re.lastIndex) re.lastIndex++;
+      if (!id || id === selfId) continue;
+      if (m.index > last) segs.push({ s: text.slice(last, m.index) });
+      segs.push({ s: m[0], id }); last = m.index + m[0].length;
+    }
+    if (last < text.length) segs.push({ s: text.slice(last) });
+    return segs.length ? segs : [{ s: text }];
+  }
+
+  /* ---------- search ---------- */
+  function tokens(q) {
+    const kinds = []; const terms = [];
+    String(q || '').replace(/(?:kind|type|k):(\w+)|"([^"]+)"|(\S+)/gi, (m, k, phrase, w) => {
+      if (k) { const key = lc(k).replace(/s$/, ''); const hit = KINDS.find((x) => x[0] === key || x[1].toLowerCase().startsWith(key)); if (hit) kinds.push(hit[0]); }
+      else terms.push(lc(phrase || w));
+      return m;
+    });
+    return { kinds, terms };
+  }
+  function snippet(e, terms) {
+    const t = e.text.replace(/\s+/g, ' ');
+    if (!t) return null; const low = lc(t); let at = -1, len = 0;
+    for (const w of terms) { const i = low.indexOf(w); if (i >= 0 && (at < 0 || i < at)) { at = i; len = w.length; } }
+    if (at < 0) return { before: t.slice(0, 110), hit: '', after: t.length > 110 ? '…' : '' };
+    const a = Math.max(0, at - 50), b = Math.min(t.length, at + len + 70);
+    return { before: (a > 0 ? '…' : '') + t.slice(a, at), hit: t.slice(at, at + len), after: t.slice(at + len, b) + (b < t.length ? '…' : '') };
+  }
+  function search(index, q, opts) {
+    opts = opts || {}; const tk = tokens(q); const kinds = (opts.kinds && opts.kinds.length ? opts.kinds : []).concat(tk.kinds); if (kinds.indexOf('person') >= 0 && kinds.indexOf('creature') < 0) kinds.push('creature');
+    if (!tk.terms.length && !kinds.length) return [];
+    const res = [];
+    index.entries.forEach((e) => {
+      if (kinds.length && kinds.indexOf(e.kind) < 0) return;
+      let score = 0, ok = true;
+      for (const w of tk.terms) {
+        if (e.hay.indexOf(w) < 0) { ok = false; break; }
+        if (e.tl === w) score += 40; else if (e.tl.startsWith(w)) score += 24; else if (new RegExp('(?:^|[^\\p{L}\\p{N}])' + reEsc(w), 'u').test(e.tl)) score += 16; else if (e.tl.indexOf(w) >= 0) score += 10;
+        if (e.al.indexOf(w) >= 0) score += 14;
+        if (e.text) { const low = lc(e.text); let c = 0, i = low.indexOf(w); while (i >= 0 && c < 5) { c++; i = low.indexOf(w, i + w.length); } score += c; }
+        if (e.sub && lc(e.sub).indexOf(w) >= 0) score += 3;
+      }
+      if (!ok) return;
+      if (!tk.terms.length) score = 1;
+      if (e.kind === 'ref') score -= 1;
+      res.push({ entry: e, score, snip: snippet(e, tk.terms) });
+    });
+    res.sort((a, b) => (b.score - a.score) || (KORDER[a.entry.kind] - KORDER[b.entry.kind]) || ((a.entry.order || 0) - (b.entry.order || 0)));
+    return opts.limit ? res.slice(0, opts.limit) : res;
+  }
+  function browse(index, kinds) {
+    const groups = [];
+    KINDS.forEach((k) => {
+      if (kinds && kinds.length && kinds.indexOf(k[0]) < 0 && !(k[0] === 'creature' && kinds.indexOf('person') >= 0)) return;
+      const list = index.entries.filter((e) => e.kind === k[0]); if (!list.length) return;
+      const keep = k[0] === 'scene' || k[0] === 'ref' || k[0] === 'clue' || k[0] === 'event' || k[0] === 'clock';
+      groups.push({ kind: k[0], label: k[1], entries: keep ? list.slice() : list.slice().sort((a, b) => a.tl.localeCompare(b.tl)) });
+    });
+    return groups;
+  }
+  const group = (index, ids) => { const g = {}; (ids || []).forEach((id) => { const e = index.byId[id]; if (e) (g[e.kind] = g[e.kind] || []).push(e); }); return KINDS.filter((k) => g[k[0]]).map((k) => ({ kind: k[0], label: k[1], entries: g[k[0]] })); };
+
+  /* ---------- timeline ordering ---------- */
+  const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+  function whenKey(w) {
+    const t = lc(w); const y = /\b(1[0-9]{3}|20[0-9]{2})\b/.exec(t); if (!y) return null;
+    let mo = 0; MONTHS.forEach((m, i) => { if (new RegExp('\\b' + m).test(t)) mo = i + 1; });
+    const n = /(\d{4})[-/](\d{1,2})(?:[-/](\d{1,2}))?/.exec(t); if (n) return (+n[1]) * 10000 + (+n[2]) * 100 + (+(n[3] || 0));
+    const d = /\b(\d{1,2})(?:st|nd|rd|th)?\b/.exec(t.replace(y[0], ''));
+    return (+y[1]) * 10000 + mo * 100 + (d ? +d[1] : 0);
+  }
+  function sortEvents(events) {
+    const keys = events.map((e) => whenKey(e.when)); if (keys.some((k) => k == null)) return events.slice();
+    return events.map((e, i) => [e, keys[i], i]).sort((a, b) => (a[1] - b[1]) || (a[2] - b[2])).map((p) => p[0]);
+  }
+
+  /* ---------- reading Location / Event blocks from prep text ---------- */
+  const HEAD = /^(#{1,6})\s+(.*?)\s*#*\s*$/;
+  const TYPED = /^(location|place|site|event|investigation|sublocation)s?\s*[:\-–—]\s*(.+)$/i;
+  const SECTION = /^(locations?|places|sites|events|timeline|chronology|key events|backstory|investigations?)$/i;
+  const cleanLine = (l) => s(l).replace(/\*\*/g, '').replace(/(^|\s)\*(?=\S)([^*]+?)(?<=\S)\*(?=\s|[.,;:!?)]|$)/g, '$1$2').replace(/\s+$/, '');
+  const cleanTitle = (t) => cleanLine(t).replace(/\[\s*(?:SOURCE|SRC|ADAPTATION|ADAPT|MY INVENTION|MINE)[^\]]*\]/gi, '').replace(/\s+/g, ' ').trim();
+  function bodyText(lines) { return lines.map(cleanLine).join('\n').replace(/^\n+|\n+$/g, '').replace(/\n{3,}/g, '\n\n'); }
+
+  /* markdown lines -> rich page items (the same items the console wiki shows) */
+  const META = /^\s*(?:[-*+]\s*)?\**(tie|ties|trigger|played in|when|aliases)\**\s*:\**\s*(.*)$/i;
+  function splitMeta(lines) {
+    const meta = {}, body = [];
+    let fence = false;
+    lines.forEach((l) => {
+      if (/^\s*```/.test(l)) fence = !fence;
+      const m = !fence && META.exec(l);
+      if (m) { const k = m[1].toLowerCase().replace(/^ties$/, 'tie'); meta[k] = (meta[k] ? meta[k] + '; ' : '') + cleanLine(m[2]); } else body.push(l);
+    });
+    return { meta, body };
+  }
+  const splitNames = (v) => s(v).split(/\s*;\s*|\s*\]\]\s*,?\s*\[\[\s*/).map((x) => x.replace(/^\[\[|\]\]$/g, '').trim()).filter(Boolean).reduce((a, x) => (a.indexOf(x) < 0 ? a.concat([x]) : a), []);
+  const splitTies = (v) => (/;/.test(v) || /\[\[/.test(v) ? splitNames(v) : s(v).split(/\s*,\s*/).map((x) => x.trim()).filter(Boolean));
+  const stripSym = (t) => t.replace(/^[\s📖➡️🔎▶⏱️]+/u, '').trim();
+  function mdToRich(lines) {
+    const out = []; let i = 0;
+    const isTab = (l) => /^\s*\|/.test(l), isQuote = (l) => /^\s*>/.test(l), isList = (l) => /^\s*(?:[-*+]|\d+[.)])\s+/.test(l);
+    const special = (t) => /^(🔍|🧠|⚠️|🎭|⏱)/u.test(t);
+    while (i < lines.length) {
+      const l = lines[i], t = l.trim();
+      if (!t) { i++; continue; }
+      if (/^\s*```/.test(l)) { const code = []; i++; while (i < lines.length && !/^\s*```/.test(lines[i])) code.push(lines[i++]); i++; out.push({ k: 'code', text: code.join('\n') }); continue; }
+      const h = HEAD.exec(l);
+      if (h) {
+        const raw = cleanTitle(h[2]);
+        if (/📖|read-?aloud/i.test(raw) && isQuote(lines[i + 1] || '') ) { i++; continue; }
+        if (/➡️|where to go next|leads to/i.test(raw)) { out.push({ k: 'h', text: stripSym(raw) }); i++; continue; }
+        out.push({ k: 'h', text: stripSym(raw) }); i++; continue;
+      }
+      if (isTab(l)) {
+        const rows = []; while (i < lines.length && isTab(lines[i])) { rows.push(lines[i].trim().replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map((c) => cleanLine(c.replace(/\\\|/g, '|').trim()))); i++; }
+        const head = rows[0], data = rows.slice(1).filter((r) => !r.every((c) => /^:?-{2,}:?$/.test(c)));
+        const hj = head.join(' ');
+        if (/Go to/i.test(hj) && /When/i.test(hj)) out.push({ k: 'next', rows: data.map((r) => ({ when: r[0] || '', to: r[1] || '' })) });
+        else if (/🎲/.test(hj)) out.push({ k: 'rolls', head: head.map(stripSym), rows: data.map((r) => ({ roll: r[0] || '', result: r.slice(1).join(' | ') })) });
+        else out.push({ k: 'table', head: head, rows: data });
+        continue;
+      }
+      if (isQuote(l)) {
+        const q = []; while (i < lines.length && isQuote(lines[i])) { q.push(lines[i].replace(/^\s*>\s?/, '')); i++; }
+        const ql = q.map((x) => x.trim()).filter(Boolean);
+        const prevH = out.length === 0 ? '' : '';
+        if (ql.length && /▶|AT A GLANCE/i.test(ql[0])) { const items = ql.slice(1).map((x) => x.replace(/^[-*+]\s*/, '')); out.push({ k: 'h', text: 'At a glance' }); if (items.length) out.push({ k: 'list', ordered: false, items }); continue; }
+        const allItalic = ql.length && ql.every((x) => /^\*[^*].*\*$/.test(x) || /^_.+_$/.test(x) || /^["“”].*["“”]$/.test(x) || /^\*"/.test(x));
+        const afterRA = /📖|read-?aloud/i.test(lines[Math.max(0, i - q.length - 1)] || '') ;
+        if (allItalic || afterRA) out.push({ k: 'ra', lines: ql }); else out.push({ k: 'note', lines: ql });
+        continue;
+      }
+      if (special(t)) {
+        const sym = /^(🔍|🧠|⚠️|🎭|⏱)/u.exec(t)[1], rest = t.replace(/^(🔍|🧠|⚠️|🎭|⏱)️?\s*/u, '');
+        if (sym === '🔍') out.push({ k: 'clue', title: rest, lines: [] });
+        else if (sym === '🧠') out.push({ k: 'san', text: rest });
+        else if (sym === '⚠️') out.push({ k: 'warn', text: rest, lines: [] });
+        else if (sym === '🎭') out.push({ k: 'hook', text: rest, lines: [] });
+        else out.push({ k: 'text', text: '⏱ ' + rest });
+        i++; continue;
+      }
+      if (isList(l)) {
+        const ordered = /^\s*\d+[.)]/.test(l); const items = [];
+        while (i < lines.length && (isList(lines[i]) || (/^\s{2,}\S/.test(lines[i]) && items.length))) {
+          if (isList(lines[i]) && !/^\s{2,}/.test(lines[i])) items.push(lines[i].replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '').trim());
+          else items[items.length - 1] += '\n  - ' + lines[i].replace(/^\s*(?:[-*+]|\d+[.)])?\s*/, '').trim();
+          i++;
+        }
+        out.push({ k: 'list', ordered, items }); continue;
+      }
+      const para = []; while (i < lines.length && lines[i].trim() && !HEAD.exec(lines[i]) && !isTab(lines[i]) && !isQuote(lines[i]) && !isList(lines[i]) && !special(lines[i].trim()) && !/^\s*```/.test(lines[i])) para.push(lines[i++].trim());
+      if (para.length) out.push({ k: 'text', text: para.join(' ') }); else i++;
+    }
+    return out;
+  }
+  const structured = (lines) => lines.some((l) => HEAD.exec(l) || /^\s*\|/.test(l) || /^\s*>/.test(l) || /^\s*(?:[-*+]|\d+[.)])\s+/.test(l) || /^\s*(🔍|🧠|⚠️|🎭)/u.test(l));
+  const playedIn = (v) => (v ? [{ k: 'h', text: 'Played in' }, { k: 'list', ordered: false, items: splitNames(v).map((n) => '[[' + n + ']]') }] : []);
+  /* a location, investigation or event block -> entry with optional rich page */
+  function blockEntry(kind, title, lines) {
+    const sm = splitMeta(lines); const m = sm.meta; let name = cleanTitle(title), when = '';
+    const mm = (kind === 'event') && /^(.*?)\s*\(([^)]{2,40})\)\s*$/.exec(name); if (mm) { name = mm[1].trim(); when = mm[2].trim(); }
+    if (m.when && !when) when = m.when;
+    const ties = m.tie ? splitTies(m.tie) : []; const aliases = m.aliases ? s(m.aliases).split(/\s*,\s*/).filter(Boolean) : [];
+    const e = { name, when, notes: bodyText(sm.body), aliases, ties };
+    if (m.trigger) e.trigger = m.trigger;
+    const need = kind === 'investigation' || m.trigger || m.tie || m['played in'] || structured(sm.body);
+    if (need) {
+      let rich = [];
+      if (m.trigger) rich = rich.concat([{ k: 'h', text: 'What triggers it' }, { k: 'text', text: m.trigger }]);
+      rich = rich.concat(mdToRich(sm.body)).concat(playedIn(m['played in']));
+      e.rich = rich; e.scenes = m['played in'] ? splitNames(m['played in']) : [];
+    }
+    return e;
+  }
+  function eventFrom(title, lines) {
+    let name = cleanTitle(title), when = ''; const m = /^(.*?)\s*\(([^)]{2,40})\)\s*$/.exec(name); if (m) { name = m[1].trim(); when = m[2].trim(); }
+    let body = bodyText(lines);
+    body = body.replace(/^(?:[-*+]\s*)?when\s*:\s*(.+)$/im, (x, w) => { if (!when) when = w.trim(); return ''; }).replace(/\n{3,}/g, '\n\n').trim();
+    return { name, when, notes: body };
+  }
+  function extract(text) {
+    const lines = s(text).replace(/\r/g, '').split('\n');
+    const rest = [], locations = [], events = [], investigations = [], warnings = [];
+    let fence = false, i = 0;
+    const levelOf = (l) => { const h = HEAD.exec(l); return h ? h[1].length : 0; };
+    const blockEnd = (from, level) => { let j = from; while (j < lines.length) { if (/^\s*```/.test(lines[j])) { j++; while (j < lines.length && !/^\s*```/.test(lines[j])) j++; j++; continue; } const lv = levelOf(lines[j]); if (lv && lv <= level) break; j++; } return j; };
+    const emitTyped = (kd, title, body, level) => {
+      if (kd === 'event') events.push(blockEntry('event', title, body));
+      else if (kd === 'investigation') investigations.push(blockEntry('investigation', title, body));
+      else {
+        const own = [], subs = []; let k2 = 0;
+        while (k2 < body.length) {
+          const sh = HEAD.exec(body[k2]); const st = sh && TYPED.exec(cleanTitle(sh[2]));
+          if (st && /^(sublocation|location|place|site)/i.test(st[1]) && sh[1].length > level) {
+            let e2 = k2 + 1; while (e2 < body.length && !(HEAD.exec(body[e2]) && HEAD.exec(body[e2])[1].length <= sh[1].length)) e2++;
+            subs.push(blockEntry('location', st[2], body.slice(k2 + 1, e2))); k2 = e2; continue;
+          }
+          own.push(body[k2]); k2++;
+        }
+        const par = blockEntry('location', title, own); locations.push(par);
+        subs.forEach((sb) => { sb.parent = par.name; locations.push(sb); });
+      }
+    };
+    while (i < lines.length) {
+      const l = lines[i];
+      if (/^\s*```/.test(l)) { fence = !fence; rest.push(l); i++; continue; }
+      if (fence) { rest.push(l); i++; continue; }
+      const h = HEAD.exec(l);
+      if (!h) { rest.push(l); i++; continue; }
+      const level = h[1].length, title = cleanTitle(h[2]);
+      const typed = TYPED.exec(title);
+      if (typed) {
+        const end = blockEnd(i + 1, level), body = lines.slice(i + 1, end);
+        emitTyped(typed[1].toLowerCase(), typed[2], body, level);
+        i = end; continue;
+      }
+      if (SECTION.test(title)) {
+        const kindIsLoc = /^(locations?|places|sites)$/i.test(title), kindIsInv = /^investigations?$/i.test(title);
+        const end = blockEnd(i + 1, level), body = lines.slice(i + 1, end);
+        let k = 0, any = false; const loose = [];
+        while (k < body.length) {
+          const sh = HEAD.exec(body[k]);
+          if (sh) {
+            let e2 = k + 1; while (e2 < body.length && !(HEAD.exec(body[e2]) && HEAD.exec(body[e2])[1].length <= sh[1].length)) e2++;
+            const blk = body.slice(k + 1, e2); any = true;
+            const tp = TYPED.exec(cleanTitle(sh[2])); const kd2 = tp ? (/^sublocation|^location|^place|^site/i.test(tp[1]) ? 'location' : tp[1].toLowerCase()) : (kindIsLoc ? 'location' : kindIsInv ? 'investigation' : 'event');
+            emitTyped(kd2, tp ? tp[2] : sh[2], blk, sh[1].length);
+            k = e2; continue;
+          }
+          loose.push(body[k]); k++;
+        }
+        loose.forEach((b) => {
+          const m = /^\s*(?:[-*+]|\d+[.)])\s+(.+)$/.exec(b); if (!m) return; const t = cleanLine(m[1]);
+          if (kindIsLoc) { const p = /^(.{2,60}?)\s*[:—–-]\s+(.+)$/.exec(t); locations.push({ name: (p ? p[1] : t).trim(), notes: p ? p[2].trim() : '', aliases: [] }); any = true; }
+          else {
+            const p = /^(.{1,50}?)\s*[:—–]\s+(.+)$/.exec(t) || /^(\d{4}(?:[-/]\d{1,2}(?:[-/]\d{1,2})?)?)\s+-\s+(.+)$/.exec(t);
+            const when = p ? p[1].trim() : '', note = p ? p[2].trim() : t; const nm = note.split(/(?<=[.!?])\s/)[0].slice(0, 70);
+            events.push({ name: nm, when, notes: note }); any = true;
+          }
+        });
+        if (!any) warnings.push('The “' + title + '” section had nothing in it I could read as a list.');
+        i = end; continue;
+      }
+      rest.push(l); i++;
+    }
+    return { rest: rest.join('\n'), locations: locations.filter((x) => x.name), events: sortEvents(events.filter((x) => x.name)), investigations: investigations.filter((x) => x.name), warnings };
+  }
+
+  /* ---------- place suggestions from scene titles ---------- */
+  const PLACE = /\b(house|manor|estate|mansion|villa|castle|hotel|inn|motel|lodge|church|chapel|cathedral|cemetery|graveyard|warehouse|factory|mill|plant|office|building|tower|hospital|asylum|clinic|morgue|lab|laboratory|bar|tavern|pub|club|restaurant|cafe|diner|station|depot|airport|airfield|dock|docks|harbor|harbour|port|pier|ship|boat|farm|ranch|barn|cabin|camp|school|university|college|library|museum|gallery|theater|theatre|bank|store|shop|market|mine|cave|caves|crypt|tomb|temple|bridge|tunnel|road|highway|street|avenue|park|forest|woods|island|lake|river|apartment|residence|bunker|base|compound|prison|jail|precinct|courthouse|town hall|city hall|ruins|catacombs|sewer|sewers|basement|attic|cellar)\b/i;
+  const PLACE_G = new RegExp(PLACE.source, 'gi');
+  function suggestLocations(scenes, existing) {
+    const have = new Set((existing || []).map((x) => lc(x.name))); const out = [];
+    (scenes || []).forEach((sc) => {
+      if (sc.ref) return; let name = cleanTitle(sc.name).replace(/^(?:scene|part|chapter|act)\s*\d+\s*[:.\-–—]\s*/i, '').replace(/\s*[—–-]\s*(?:you are here|already run).*$/i, '').trim();
+      if (!name || name.length > 60 || !PLACE.test(name)) return;
+      const k = lc(name); if (have.has(k)) return;
+      const pw = (name.match(PLACE_G) || []).map(lc); if (pw.length && (existing || []).some((x) => pw.some((w) => lc(x.name).indexOf(w) >= 0))) return; // a real Location block already covers this kind of place
+      have.add(k);
+      out.push({ name, notes: 'Suggested from the scene “' + name + '”. Describe the place here.', aliases: [], suggested: true });
+    });
+    return out;
+  }
+
+  /* ---------- minimal HTML to markdown (for HTML prep documents) ---------- */
+  const ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', rsquo: '’', lsquo: '‘', ldquo: '“', rdquo: '”', ndash: '–', mdash: '—' };
+  const dec = (x) => x.replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (m, e) => { if (e[0] === '#') { const n = e[1].toLowerCase() === 'x' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10); return isFinite(n) ? String.fromCodePoint(n) : m; } return ENT[e.toLowerCase()] != null ? ENT[e.toLowerCase()] : m; });
+  function htmlToMd(html) {
+    let t = s(html).replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>|<pre[\s\S]*?<\/pre>|<table[\s\S]*?<\/table>/gi, '');
+    t = t.replace(/<h([1-6])[^>]*>([\s\S]*?)<\/h\1>/gi, (m, n, x) => '\n' + '#'.repeat(+n) + ' ' + dec(x.replace(/<[^>]+>/g, '')).replace(/\s+/g, ' ').trim() + '\n');
+    t = t.replace(/<(strong|b)>([\s\S]*?)<\/\1>/gi, '**$2**').replace(/<li[^>]*>/gi, '\n- ').replace(/<\/(p|div|ul|ol|blockquote)>/gi, '\n').replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, '');
+    return dec(t).replace(/\n{3,}/g, '\n\n');
+  }
+
+  /* ---------- adapters: console state -> model ---------- */
+  function fromHandler(st) {
+    st = st || {}; const sc = st.scn || {};
+    const people = (st.npcs || []).map((n) => ({ id: n.id, name: n.name, notes: n.notes, role: 'NPC', meta: [['HP', n.hp + '/' + n.hpMax], ['Skill', n.skill != null ? n.skill + '%' : ''], ['Armor', n.armor], ['DEX', n.dex]] }))
+      .concat((st.agents || []).map((a) => ({ id: a.id, name: a.name, notes: a.notes, pc: true, role: ['Agent', a.profession, a.player && 'played by ' + a.player].filter(Boolean).join(' · '), meta: [['HP', a.hp + '/' + a.hpMax], ['WP', a.wp + '/' + a.wpMax], ['SAN', a.san + '/' + a.sanMax]] })));
+    return { title: sc.title, notes: '', scenes: sc.scenes, clues: sc.clues, handouts: sc.handouts, people,
+      creatures: (sc.entities || []).map((e) => ({ id: e.id, name: e.name, notes: e.notes, san: e.sanSpec, attacks: e.attacks, powers: e.powers, meta: [['HP', e.hp], ['Armor', e.armor], ['Lethality', e.lethality ? e.lethality + '%' : '']] })),
+      locations: sc.locations, events: sc.events, clocks: sc.clocks, sans: sc.sanSources, gains: sc.sanGains, tomes: [], life: sc.life, investigations: sc.investigations };
+  }
+  function fromKeeper(st) {
+    st = st || {}; const sc = st.scenario || {}, my = st.mythos || {};
+    const entIds = new Set((my.entities || []).map((e) => e.id));
+    const people = (st.npcs || []).filter((n) => !(n.entityId && entIds.has(n.entityId))).map((n) => ({ id: n.id, name: n.name, notes: n.notes, rich: n.rich || null, appears: n.appears || [], role: 'NPC', meta: [['HP', n.hp + '/' + n.hpMax], ['DEX', n.dex], ['Armor', n.armor]] }))
+      .concat((st.investigators || []).map((i) => ({ id: i.id, name: i.name, notes: i.notes, pc: true, role: ['Investigator', i.occupation, i.player && 'played by ' + i.player].filter(Boolean).join(' · '), meta: [['HP', i.hp + '/' + i.hpMax], ['SAN', i.san], ['Luck', i.luck]] })));
+    return { title: sc.title, notes: sc.notes, scenes: sc.scenes, parts: sc.parts, pages: sc.pages, clues: sc.clues, handouts: st.handouts, people,
+      creatures: (my.entities || []).map((e) => ({ id: e.id, name: e.name, notes: e.notes, rich: e.rich || null, san: e.san, attacks: e.attacks, powers: e.powers, meta: [['HP', e.hp], ['DEX', e.dex], ['Armor', e.armor]] })),
+      locations: sc.locations, events: sc.events, clocks: st.clocks, sans: sc.sanSources, gains: sc.sanGains, tomes: my.tomes, life: sc.life, investigations: sc.investigations };
+  }
+
+  return { KINDS, KPLURAL, KSINGLE, KORDER, build, link, search, browse, group, tokens, extract, suggestLocations, sortEvents, whenKey, htmlToMd, aliasesFrom, personVariants, clueTitle, richText, fromHandler, fromKeeper };
+});
+
+
+
+};
+
+const norm = (t) => String(t).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+function run(c, md) {
+  delete global.Importer; delete global.Wiki;
+  const load = (n) => { const m = { exports: {} }; SRC[c][n](m, m.exports); return m.exports; };
+  const D = load('data'), I = load('importer'); global.Importer = I; const W = load('wiki'); global.Wiki = W;
+  let r, ex;
+  if (c === 'h') { const le = I.extractLoose(md); ex = W.extract(le.rest); r = I.parseDoc(ex.rest, 'x.md', { skills: Object.keys(D.SKILLS) }); r.looseEnds = le.loose; }
+  else { ex = W.extract(md); r = I.parsePrep(ex.rest, { skills: Object.keys(D.SKILLS).concat(['STR', 'CON', 'SIZ', 'DEX', 'APP', 'INT', 'POW', 'EDU', 'Dodge']) }); }
+  r.locations = ex.locations; r.events = ex.events; r.investigations = ex.investigations || []; r.warnings = (r.warnings || []).concat(ex.warnings);
+  const blob = ' ' + norm(JSON.stringify(r).replace(/\\[nrt]/g, ' ')) + ' ';
+  const lost = md.split(/\r?\n/).map((l, i) => [i + 1, l]).filter(([, l]) => {
+    const t = l.replace(/^\s*(?:#{1,6}|[-*+>])\s*/, '').replace(/\[(MINE|ADAPT|SRC[^\]]*|CORE)\]|★|▶ AT A GLANCE|PC HOOK —|(?:—|\()\s*YOU ARE HERE\)?|🎭|🧠|🔍|⚠️|➡️|📖/g, '')
+      .replace(/^\**(Aliases|Ties?|Trigger|When|Played in|Sight|Sound|Feel|Smell|Taste|Kind|Where|Scene|Notices|Note|Personality|Phrasing|Posture|Pause|Pfidget)\**\s*:/i, '')
+      .replace(/^\s*(Handout|NPC|Entity|Clock|Location|Sublocation|Investigation|Event|Loose end)\s*:/i, '');
+    const n = norm(t); if (!n || /^[\s|:-]+$/.test(l) || blob.includes(' ' + n + ' ')) return false;
+    const w = n.split(' '); return w.filter((x) => blob.includes(' ' + x + ' ')).length / w.length < 0.8 || (w.length > 4 && !blob.includes(w.slice(0, 4).join(' ')));
+  });
+  console.log('\n=== ' + (c === 'h' ? 'Delta Green (Handler)' : 'Call of Cthulhu (Keeper)'));
+  console.log(Object.keys(r).filter((k) => Array.isArray(r[k]) && k !== 'warnings').map((k) => k + ' ' + r[k].length).join(', '));
+  console.log('core clues: ' + r.clues.filter((x) => x.core).length + ' | scene marked Now: ' + (r.scenes.filter((s) => s.state === 'now').map((s) => s.name).join('; ') || 'none'));
+  r.warnings.forEach((w) => console.log('warning: ' + w));
+  console.log(lost.length ? 'Lines not found in the import (check by eye; headings and notes can be harmless):\n' + lost.map(([i, l]) => '  ' + i + ': ' + l.trim()).join('\n') : 'Every line found.');
+}
+const [file, which] = process.argv.slice(2);
+if (!file) { console.log('Usage: node check_prep.js my_prep.md [dg|coc]'); process.exit(1); }
+const md = fs.readFileSync(file, 'utf8');
+if (which !== 'coc') run('h', md);
+if (which !== 'dg') run('k', md);
