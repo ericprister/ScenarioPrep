@@ -137,6 +137,85 @@ md = markdown.Markdown(extensions=['tables', 'fenced_code', 'nl2br', 'sane_lists
 body = md.convert(text)
 soup = BeautifulSoup(body, 'html.parser')
 
+# ---- C26: stat blocks become cards (the lines stay plain text in the prep, so the importer reads them as before)
+_ATT = re.compile(r'^(?:STR|CON|DEX|INT|POW|CHA)\s+\d+\s+(?:CON|DEX|INT|POW|CHA)\s+\d+')
+_NEXT = re.compile(r'^(?:HP\b|SAN loss\s*:|Skills?\s*:|Attacks?\s*:|Powers?\s*:|Spells?\s*:|Notes?\s*:|Armou?r\b)', re.I)
+_TAGS = re.compile(r'\s*\[(?:MINE|SRC|ADAPT|ADAPTED|SOURCE)[^\]]*\]')
+def _stat_cards(soup):
+    def lines_of(p):
+        out, cur = [], []
+        for c in list(p.contents):
+            if getattr(c, 'name', None) == 'br':
+                out.append(cur); cur = []
+            else:
+                cur.append(c)
+        out.append(cur)
+        return out
+    def txt(nodes): return ''.join(n.get_text() if hasattr(n, 'get_text') else str(n) for n in nodes).strip()
+    def ihtml(nodes): return ''.join(str(n) for n in nodes).strip()
+    for p in list(soup.find_all('p')):
+        ls = lines_of(p)
+        start = next((i for i, l in enumerate(ls) if _ATT.match(txt(l))), None)
+        if start is None: continue
+        end = start + 1
+        while end < len(ls) and _NEXT.match(txt(ls[end])): end += 1
+        block, before, after = ls[start:end], ls[:start], ls[end:]
+        h = next((x for x in p.find_all_previous(['h2', 'h3', 'h4']) if re.match(r'(?i)(?:NPC|Entity|Creature)\s*:', x.get_text().strip())), None) or p.find_previous(['h3', 'h4', 'h2'])
+        name = re.sub(r'^(?:NPC|Entity|Creature)\s*:\s*', '', h.get_text().strip()) if h else ''
+        tags = []
+        def grab(s):
+            for m in _TAGS.finditer(s): tags.append(m.group(0).strip())
+            return _TAGS.sub('', s).strip()
+        a = grab(txt(block[0])).split()
+        att = ''.join('<div><b>%s</b><span>%s</span></div>' % (a[i], a[i + 1]) for i in range(0, len(a) - 1, 2))
+        der, san, rows, notes_ = '', '', '', []
+        for l in block[1:]:
+            t = grab(txt(l))
+            if re.match(r'(?i)SAN loss\s*:', t):
+                san = '<div class="sn"><b>SAN LOSS</b>%s</div>' % html.escape(re.sub(r'(?i)^SAN loss\s*:\s*', '', t).rstrip('.'))
+            elif re.match(r'(?i)(HP\b|Armou?r\b)', t):
+                parts, buf, depth = [], '', 0
+                for ch in t:
+                    depth += (ch == '(') - (ch == ')')
+                    if ch == ',' and depth == 0: parts.append(buf); buf = ''
+                    else: buf += ch
+                parts.append(buf)
+                for part in parts:
+                    m = re.match(r'\s*([A-Za-z]+)\s+(.*\S)\s*$', part)
+                    if m: der += '<div><b>%s</b>%s</div>' % (m.group(1).upper(), html.escape(m.group(2)))
+            else:
+                m = re.match(r'(?i)(Skills?|Attacks?|Powers?|Spells?|Notes?)\s*:\s*(.*)$', t, re.S)
+                if not m: continue
+                k, rest = m.group(1).capitalize(), ihtml(l)
+                rest = re.sub(r'(?is)^\s*(?:<[^>]+>)?\s*(?:Skills?|Attacks?|Powers?|Spells?|Notes?)\s*:\s*', '', rest, count=1)
+                rest = rest.strip() if k == 'Notes' else rest.strip().rstrip('.')
+                if k.startswith('Attack') or k.startswith('Power') or k.startswith('Spell'):
+                    items = [x.strip() for x in re.split(r'\s;\s', rest) if x.strip()]
+                    if k.startswith('Attack'):
+                        items = [re.sub(r'^(.*?)(\s\d{1,3}%)', r'<strong>\1</strong>\2', x, count=1) for x in items]
+                        items = [re.sub(r'(\d*D\d+(?:[+-]\d+)?)', r'<strong>\1</strong>', x, count=1) for x in items]
+                    rest = '<ul>' + ''.join('<li>%s</li>' % x for x in items) + '</ul>'
+                if k == 'Notes':
+                    notes_.append(rest)
+                else:
+                    rows += '<div class="ln"><b>%s</b><div>%s</div></div>' % (k, rest)
+        if notes_: rows += '<div class="ln"><b>Notes</b><div>%s</div></div>' % ''.join('<p>%s</p>' % x for x in notes_)
+        tg = ''.join('<span class="src">%s</span>' % html.escape(x) for x in dict.fromkeys(tags))
+        card = BeautifulSoup('<div class="stat"><p class="nm">%s %s</p><div class="att">%s</div><div class="der">%s%s</div>%s</div>' % (html.escape(name), tg, att, der, san, rows), 'html.parser')
+        def keep(ls_):
+            q = soup.new_tag('p')
+            for i, l in enumerate(ls_):
+                if i: q.append(soup.new_tag('br'))
+                for n in l: q.append(n.extract() if hasattr(n, 'extract') else n)
+            return q
+        out = []
+        if any(txt(l) for l in before): out.append(keep(before))
+        out.append(card)
+        if any(txt(l) for l in after): out.append(keep(after))
+        for o in reversed(out): p.insert_after(o)
+        p.decompose()
+_stat_cards(soup)
+
 # ---- images: embed local files as data URIs so the page is one file
 import base64, os, mimetypes
 for im in soup.find_all('img'):
@@ -644,6 +723,24 @@ li > p.clue {{ font-weight: 700; }}
 p.hook {{ border-left: 5px solid var(--rule); padding: 2px 12px; color: var(--fg); }}
 li > p.warn:not(:only-child) {{ background: var(--warn-bg); border-left: 5px solid var(--warn-bd); padding: 6px 12px; border-radius: 0 4px 4px 0; }}
 p.tbl-h {{ margin: 14px 0 0; font-size: .85rem; letter-spacing: .1em; text-transform: uppercase; color: var(--roll); }}
+.stat {{ border: 1px solid var(--rule); border-left: 5px solid var(--ink); background: var(--surface); border-radius: 0 6px 6px 0; margin: 12px 0; padding: 10px 14px 12px; box-shadow: 0 1px 2px rgba(0,0,0,.06); }}
+.stat .nm {{ font-family: var(--display); font-size: 1.15em; letter-spacing: .02em; color: var(--ink); margin: 0 0 6px; }}
+.stat .src {{ color: var(--muted); font-size: .72em; font-family: var(--sans); letter-spacing: 0; margin-left: 6px; }}
+.stat .att {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(2.6em, 1fr)); gap: 4px; margin: 6px 0; text-align: center; }}
+.stat .att div {{ background: var(--code-bg); border-radius: 4px; padding: 3px 0; line-height: 1.15; }}
+.stat .att b {{ display: block; font-size: .68em; letter-spacing: .08em; color: var(--muted); font-weight: 700; }}
+.stat .att span {{ font-family: var(--mono); font-weight: 700; font-size: 1.05em; }}
+.stat .der {{ display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }}
+.stat .der div {{ border: 1px solid var(--rule); border-radius: 999px; padding: 1px 10px; font-size: .92em; }}
+.stat .der b {{ color: var(--muted); font-size: .78em; letter-spacing: .06em; margin-right: 5px; }}
+.stat .der .sn {{ border-color: var(--san-bd); background: var(--san-bg); color: var(--san); }}
+.stat .der .sn b {{ color: var(--san); }}
+.stat .ln {{ display: grid; grid-template-columns: 4.6em 1fr; gap: 8px; padding: 4px 0; border-top: 1px dashed var(--rule); font-size: .97em; }}
+.stat .ln > b {{ color: var(--muted); font-size: .78em; letter-spacing: .08em; padding-top: 3px; text-transform: uppercase; }}
+.stat .ln ul {{ margin: 0; padding: 0; list-style: none; }}
+.stat .ln li {{ margin: 0; }}
+.stat .ln p {{ margin: 0 0 4px; }}
+.stat .ln p:last-child {{ margin-bottom: 0; }}
 p.sanline {{ border-left: 5px solid var(--san-bd); background: var(--san-bg); padding: 6px 12px; border-radius: 0 4px 4px 0; }}
 li > blockquote.ra {{ margin: 8px 0; }}
 
