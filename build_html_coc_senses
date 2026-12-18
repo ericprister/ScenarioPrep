@@ -410,11 +410,54 @@ for h in soup.find_all('h2'):
             rest.append(sib)
         for sib in rest:
             box.append(sib.extract())
+        # collapsible stages: every #### stage in a flow step becomes a <details>;
+        # "Before you start" and "Where to go next" start open, the rest closed.
+        groups, cur = [], None
+        for k in list(box.children):
+            nm = getattr(k, 'name', None)
+            if nm == 'h4':
+                cur = [k]
+                groups.append(cur)
+            elif nm in ('h1', 'h2', 'h3'):
+                cur = None
+            elif cur is not None:
+                cur.append(k)
+        for g in groups:
+            h4 = g[0]
+            label = h4.get_text().strip().lower()
+            d2 = soup.new_tag('details', attrs={'class': 'stage'})
+            if label.startswith('before you start') or 'where to go next' in label:
+                d2['open'] = ''
+            sm2 = soup.new_tag('summary')
+            h4.replace_with(d2)
+            sm2.append(h4)
+            d2.append(sm2)
+            for k in g[1:]:
+                d2.append(k.extract())
         btn = soup.new_tag('button', attrs={'type': 'button', 'id': 'flow-toggle', 'aria-controls': 'flow-body', 'aria-expanded': 'true'})
         btn.string = 'Hide flow'
         h.insert_after(btn)
         btn.insert_after(box)
         break
+
+# ---- collapsible sublocations: each "Sublocation: ..." heading becomes a closed <details>
+for h4 in list(soup.find_all('h4')):
+    if h4.find_parent('aside') is not None or h4.find_parent('summary') is not None:
+        continue
+    if not re.match(r'^Sublocation\b', h4.get_text().strip(), re.I):
+        continue
+    sibs = []
+    for sib in h4.next_siblings:
+        if getattr(sib, 'name', None) in ('h1', 'h2', 'h3', 'h4', 'details'):
+            break
+        sibs.append(sib)
+    d2 = soup.new_tag('details', attrs={'class': 'stage sub'})
+    sm2 = soup.new_tag('summary')
+    h4.replace_with(d2)
+    sm2.append(h4)
+    d2.append(sm2)
+    for k in sibs:
+        d2.append(k.extract())
 
 # ---- nav
 nav = []
@@ -531,6 +574,12 @@ a.pl {{ font-weight: 600; text-decoration: underline; text-underline-offset: 2px
 a.pl:hover {{ background: var(--link-bg); }}
 span.pl.missing {{ border-bottom: 2px dotted var(--san); }}
 h4[id] {{ scroll-margin-top: 64px; }}
+details.stage > summary {{ list-style: none; cursor: pointer; }}
+details.stage > summary::-webkit-details-marker {{ display: none; }}
+details.stage > summary > h4::before {{ content: "▸"; display: inline-block; width: 1.1em; opacity: .75; transition: transform .15s; }}
+details.stage[open] > summary > h4::before {{ transform: rotate(90deg); }}
+details.stage > summary > h4 {{ margin: 12px 0 0; }}
+details.stage[open] > summary > h4 {{ margin-bottom: 10px; }}
 #flow-body h4 {{ background: var(--code-bg); color: var(--ink); border: 0; border-left: 6px solid var(--ink); padding: 8px 12px; margin: 30px 0 10px; }}
 p.playing {{ font-size: .85rem; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); margin: 26px 0 8px; padding-bottom: 3px; border-bottom: 1px solid var(--rule); max-width: none; scroll-margin-top: 64px; clear: both; }}
 em {{ font-style: italic; }}
@@ -586,6 +635,10 @@ tr.done td {{ opacity: .45; text-decoration: line-through; }}
 tr.done td.c-ck {{ opacity: 1; text-decoration: none; }}
 
 .n3 {{ }}
+#back-btn {{ position: fixed; right: max(16px, env(safe-area-inset-right, 0px)); bottom: max(16px, env(safe-area-inset-bottom, 0px)); z-index: 25; font: 700 15px var(--sans); color: var(--band-fg); background: var(--band); border: 2px solid var(--band-fg); border-radius: 999px; padding: 9px 18px; cursor: pointer; box-shadow: 0 3px 12px rgba(0,0,0,.35); }}
+#back-btn[hidden] {{ display: none; }}
+#back-btn:hover, #back-btn:focus-visible {{ outline: 3px solid var(--roll-bd); outline-offset: 2px; }}
+@media print {{ #back-btn {{ display: none; }} }}
 #flow-toggle {{ font: 600 14px var(--sans); color: var(--ink); background: var(--surface); border: 1px solid var(--rule); border-radius: 4px; padding: 5px 12px; cursor: pointer; }}
 .senses {{ float: right; width: 270px; margin: 4px 0 12px 18px; padding: 8px 12px; border: 1px solid #c9c0e0; border-left: 5px solid #8a6bd6; border-radius: 6px; background: #f4f1fb; color: #2a2540; font-size: .88em; line-height: 1.45; }}
 .senses h4 {{ margin: 0 0 4px; font-size: .72em; letter-spacing: .12em; text-transform: uppercase; opacity: .7; }}
@@ -620,6 +673,7 @@ mark.hit.cur {{ background: #ff9f43; outline: 2px solid #ff9f43; }}
 </header>
 {content}
 </main>
+<button type="button" id="back-btn" hidden aria-label="Go back to where you clicked the link">&#8592; Back</button>
 <script>
 (function() {{
   var KEY = '{SETTINGS['storage_key']}';
@@ -640,11 +694,39 @@ mark.hit.cur {{ background: #ff9f43; outline: 2px solid #ff9f43; }}
   if (!body || !btn) return;
   var head = btn.previousElementSibling;
   function setFlow(open) {{ body.hidden = !open; btn.setAttribute('aria-expanded', open); btn.textContent = open ? 'Hide flow' : 'Show flow'; }}
-  function reveal(hash) {{ var t = hash && document.getElementById(hash.slice(1)); if (t && (t === head || body.contains(t))) setFlow(true); }}
+  function reveal(hash) {{ var t = hash && document.getElementById(decodeURIComponent(hash.slice(1))); if (t && (t === head || body.contains(t))) setFlow(true); var d = t && t.closest ? t.closest('details') : null; while (d) {{ d.open = true; d = d.parentElement ? d.parentElement.closest('details') : null; }} }}
   window.__setFlow = setFlow;
   btn.addEventListener('click', function() {{ setFlow(body.hidden); }});
   document.addEventListener('click', function(e) {{ var a = e.target.closest('a[href^="#"]'); if (a) reveal(a.getAttribute('href')); }});
   window.addEventListener('hashchange', function() {{ reveal(location.hash); }});
+}})();
+(function() {{
+  // "Back": after a link inside the prep jumps you elsewhere, this button returns you to where you clicked it.
+  var btn = document.getElementById('back-btn'), root = document.querySelector('main.wrap');
+  if (!btn || !root) return;
+  var stack = [];
+  function openUp(el) {{
+    var d = el && el.closest ? el.closest('details') : null;
+    while (d) {{ d.open = true; d = d.parentElement ? d.parentElement.closest('details') : null; }}
+    var fb = document.getElementById('flow-body');
+    if (fb && fb.contains(el) && window.__setFlow) window.__setFlow(true);
+  }}
+  document.addEventListener('click', function(e) {{
+    var a = e.target.closest ? e.target.closest('a[href^="#"]') : null;
+    if (!a || !root.contains(a)) return;
+    var t = document.getElementById(decodeURIComponent(a.getAttribute('href').slice(1)));
+    if (!t) return;
+    stack.push({{ el: a, y: window.scrollY }});
+    btn.hidden = false;
+  }});
+  btn.addEventListener('click', function() {{
+    var s = stack.pop();
+    if (!stack.length) btn.hidden = true;
+    if (!s) return;
+    openUp(s.el);
+    s.el.scrollIntoView({{ block: 'center' }});
+    if (s.el.focus) s.el.focus({{ preventScroll: true }});
+  }});
 }})();
 (function() {{
   var form = document.getElementById('srch'), inp = document.getElementById('srch-q');

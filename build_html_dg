@@ -467,6 +467,68 @@ def _wrap(tag_name, stops, open_fn):
 _wrap('h3', ('h1', 'h2', 'h3'), lambda h: bool(re.search(r'START HERE|YOU ARE HERE', h.get_text(), re.I)))
 _wrap('h2', ('h1', 'h2'), lambda h: h.get_text().strip().upper().startswith(('PART ', 'OVERVIEW', 'ANTICIPATED FLOW')))
 
+# ---- collapsible stages: inside each Anticipated flow step, every #### stage becomes a <details>.
+# "Before you start" and "Where to go next" start open; the other stages start closed.
+def _wrap_stages():
+    flow = None
+    for d in soup.find_all('details'):
+        sm = d.find('summary', recursive=False)
+        if sm is not None and sm.find('h2', id='anticipated-flow'):
+            flow = d
+            break
+    if flow is None:
+        return
+    for step in flow.find_all('details'):
+        sm = step.find('summary', recursive=False)
+        if sm is None or sm.find('h3') is None:
+            continue
+        kids = [k for k in step.children if k is not sm]
+        groups, cur = [], None
+        for k in kids:
+            if getattr(k, 'name', None) == 'h4':
+                cur = [k]
+                groups.append(cur)
+            elif cur is not None:
+                cur.append(k)
+        for g in groups:
+            h = g[0]
+            label = h.get_text().strip().lower()
+            d2 = soup.new_tag('details', attrs={'class': 'stage'})
+            if label.startswith('before you start') or 'where to go next' in label:
+                d2['open'] = ''
+            sm2 = soup.new_tag('summary')
+            h.replace_with(d2)
+            sm2.append(h)
+            d2.append(sm2)
+            for k in g[1:]:
+                d2.append(k.extract())
+_wrap_stages()
+# ---- collapsible sublocations: each "Sublocation: ..." heading inside a Location becomes a closed <details>
+def _wrap_subs():
+    for loc in soup.find_all('details'):
+        sm = loc.find('summary', recursive=False)
+        if sm is None or sm.find('h3') is None:
+            continue
+        groups, cur = [], None
+        for k in [k for k in loc.children if k is not sm]:
+            if getattr(k, 'name', None) == 'h4':
+                if re.match(r'^Sublocation\b', k.get_text().strip(), re.I):
+                    cur = [k]; groups.append(cur)
+                else:
+                    cur = None
+            elif cur is not None:
+                cur.append(k)
+        for g in groups:
+            h = g[0]
+            d2 = soup.new_tag('details', attrs={'class': 'stage sub'})
+            sm2 = soup.new_tag('summary')
+            h.replace_with(d2)
+            sm2.append(h)
+            d2.append(sm2)
+            for k in g[1:]:
+                d2.append(k.extract())
+_wrap_subs()
+
 content = str(soup)
 
 page = f'''<title>{SETTINGS['page_title']}</title>
@@ -627,6 +689,14 @@ details > summary {{ list-style: none; cursor: pointer; }}
 details > summary::-webkit-details-marker {{ display: none; }}
 summary > h2::before, summary > h3::before {{ content: "▸"; display: inline-block; width: 1.1em; font-size: .6em; vertical-align: .15em; opacity: .75; transition: transform .15s; }}
 details[open] > summary > h2::before, details[open] > summary > h3::before {{ transform: rotate(90deg); }}
+details.stage > summary > h4::before {{ content: "▸"; display: inline-block; width: 1.1em; opacity: .75; transition: transform .15s; }}
+details.stage[open] > summary > h4::before {{ transform: rotate(90deg); }}
+details.stage > summary > h4 {{ margin: 12px 0 0; }}
+details.stage[open] > summary > h4 {{ margin-bottom: 10px; }}
+#back-btn {{ position: fixed; right: max(16px, env(safe-area-inset-right, 0px)); bottom: max(16px, env(safe-area-inset-bottom, 0px)); z-index: 25; font: 700 15px var(--sans); color: var(--band-fg); background: var(--band); border: 2px solid var(--band-fg); border-radius: 999px; padding: 9px 18px; cursor: pointer; box-shadow: 0 3px 12px rgba(0,0,0,.35); }}
+#back-btn[hidden] {{ display: none; }}
+#back-btn:hover, #back-btn:focus-visible {{ outline: 3px solid var(--roll-bd); outline-offset: 2px; }}
+@media print {{ #back-btn {{ display: none; }} }}
 summary:focus-visible {{ outline: 3px solid var(--roll); outline-offset: 2px; }}
 details > summary > h3 {{ margin-top: 18px; }}
 details > summary > h2 {{ margin-top: 24px; }}
@@ -658,6 +728,7 @@ mark.hit.cur {{ background: #ff9f43; outline: 2px solid #ff9f43; }}
 </header>
 {content}
 </main>
+<button type="button" id="back-btn" hidden aria-label="Go back to where you clicked the link">&#8592; Back</button>
 <script>
 (function() {{
   var KEY = '{SETTINGS['storage_key']}';
@@ -707,6 +778,34 @@ mark.hit.cur {{ background: #ff9f43; outline: 2px solid #ff9f43; }}
   document.getElementById('exp-all').addEventListener('click', function() {{ all().forEach(function(d) {{ d.open = true; }}); }});
   document.getElementById('col-all').addEventListener('click', function() {{ all().forEach(function(d) {{ d.open = false; }}); window.scrollTo(0, 0); }});
   window.addEventListener('beforeprint', function() {{ all().forEach(function(d) {{ d.open = true; }}); }});
+}})();
+(function() {{
+  // "Back": after a link inside the prep jumps you elsewhere, this button returns you to where you clicked it.
+  var btn = document.getElementById('back-btn'), root = document.querySelector('main.wrap');
+  if (!btn || !root) return;
+  var stack = [];
+  function openUp(el) {{
+    var d = el && el.closest ? el.closest('details') : null;
+    while (d) {{ d.open = true; d = d.parentElement ? d.parentElement.closest('details') : null; }}
+    var fb = document.getElementById('flow-body');
+    if (fb && fb.contains(el) && window.__setFlow) window.__setFlow(true);
+  }}
+  document.addEventListener('click', function(e) {{
+    var a = e.target.closest ? e.target.closest('a[href^="#"]') : null;
+    if (!a || !root.contains(a)) return;
+    var t = document.getElementById(decodeURIComponent(a.getAttribute('href').slice(1)));
+    if (!t) return;
+    stack.push({{ el: a, y: window.scrollY }});
+    btn.hidden = false;
+  }});
+  btn.addEventListener('click', function() {{
+    var s = stack.pop();
+    if (!stack.length) btn.hidden = true;
+    if (!s) return;
+    openUp(s.el);
+    s.el.scrollIntoView({{ block: 'center' }});
+    if (s.el.focus) s.el.focus({{ preventScroll: true }});
+  }});
 }})();
 (function() {{
   var form = document.getElementById('srch'), inp = document.getElementById('srch-q');
